@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api, EventInfo } from '../api/client'
 import Badge from '../components/Badge'
+import { useToast } from '../components/Toast'
 import { t, useLocale } from '../i18n'
 import { usePageTitle } from '../utils/usePageTitle'
 
@@ -44,6 +45,18 @@ const REMINDER_LABEL: Record<DashboardReminder['type'], string> = {
   draw: '待抽签',
 }
 
+// datetime-local（本地时间）↔ 存储值（ISO）转换：提交按 toISOString（与创建页同语义）
+function toLocalInput(s: string): string {
+  if (!s) return ''
+  const d = new Date(s)
+  if (isNaN(d.getTime())) return s.slice(0, 16)
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+}
+
+function fromLocalInput(s: string): string {
+  return s ? new Date(s).toISOString() : ''
+}
+
 export default function DashboardPage() {
   const { code = '' } = useParams()
   useLocale() // 订阅语言切换：setLocale 后重渲染
@@ -55,6 +68,11 @@ export default function DashboardPage() {
   const [reminders, setReminders] = useState<DashboardReminder[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
+  const { toast } = useToast()
+  // v13：时间安排编辑（datetime-local 值）+ 确认公布抽签结果
+  const [dl, setDl] = useState({ signUp: '', draw: '', ship: '', post: '' })
+  const [savingDl, setSavingDl] = useState(false)
+  const [confirming, setConfirming] = useState(false)
 
   const load = async () => {
     setLoading(true)
@@ -65,6 +83,12 @@ export default function DashboardPage() {
         api.get<DashboardData>(`/events/${code}/dashboard`),
       ])
       setEvent(ev)
+      setDl({
+        signUp: toLocalInput(ev.signUpDeadline || ''),
+        draw: toLocalInput(ev.drawDeadline || ''),
+        ship: toLocalInput(ev.shipDeadline || ''),
+        post: toLocalInput(ev.postDeadline || ''),
+      })
       setRows(data.participants)
       setPendingShipments(data.pendingShipments ?? 0)
       setUnpostedGifts(data.unpostedGifts ?? 0)
@@ -81,6 +105,37 @@ export default function DashboardPage() {
     load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [code])
+
+  const saveDeadlines = async () => {
+    setSavingDl(true)
+    try {
+      await api.put(`/events/${code}/deadlines`, {
+        signUpDeadline: fromLocalInput(dl.signUp),
+        drawDeadline: fromLocalInput(dl.draw),
+        shipDeadline: fromLocalInput(dl.ship),
+        postDeadline: fromLocalInput(dl.post),
+      })
+      toast(t('时间安排已保存，已通知全体成员'))
+      load()
+    } catch (err) {
+      toast(err instanceof Error ? err.message : t('保存失败'))
+    } finally {
+      setSavingDl(false)
+    }
+  }
+
+  const confirmDraw = async () => {
+    setConfirming(true)
+    try {
+      await api.post(`/events/${code}/draw/confirm`, {})
+      toast(t('抽签结果已公布 🎉'))
+      load()
+    } catch (err) {
+      toast(err instanceof Error ? err.message : t('操作失败'))
+    } finally {
+      setConfirming(false)
+    }
+  }
 
   if (loading) return <div className="page-loading"><span className="spinner" aria-hidden="true" />{t('加载中…')}</div>
   if (loadError || !event)
@@ -121,6 +176,53 @@ export default function DashboardPage() {
           ))}
         </div>
       )}
+
+      {event.status === 'drawn' && !event.drawConfirmed && (
+        <div className="gift-card" style={{ marginBottom: 16, borderColor: 'var(--gift-warning-text)' }}>
+          <h2 className="section-title" style={{ marginBottom: 8 }}>🎲 {t('抽签已完成，结果待确认公布')}</h2>
+          <p style={{ fontSize: 14, color: 'var(--gift-text-secondary)' }}>
+            {t('结果还没有告诉参与者——你可以在活动页查看配对（不满意可重新抽签），确认后一键向全员公布。')}
+          </p>
+          <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+            <Link to={`/events/${code}`} className="btn btn-secondary" style={{ flex: 1 }}>{t('去查看配对')}</Link>
+            <button className="btn btn-primary" style={{ flex: 1 }} onClick={confirmDraw} disabled={confirming}>
+              {confirming ? t('公布中…') : t('确认公布结果')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="gift-card" style={{ marginBottom: 16 }}>
+        <h2 className="section-title" style={{ marginBottom: 12 }}>🗓️ {t('时间安排')}</h2>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+          <div className="form-group" style={{ marginBottom: 0 }}>
+            <label className="form-label" htmlFor="dl-signup">{t('报名截止')}</label>
+            <input id="dl-signup" className="form-input" type="datetime-local" value={dl.signUp}
+              onChange={(e) => setDl({ ...dl, signUp: e.target.value })} />
+          </div>
+          <div className="form-group" style={{ marginBottom: 0 }}>
+            <label className="form-label" htmlFor="dl-draw">{t('抽签截止（到点自动抽签）')}</label>
+            <input id="dl-draw" className="form-input" type="datetime-local" value={dl.draw}
+              onChange={(e) => setDl({ ...dl, draw: e.target.value })} />
+          </div>
+          <div className="form-group" style={{ marginBottom: 0 }}>
+            <label className="form-label" htmlFor="dl-ship">{t('发货截止')}</label>
+            <input id="dl-ship" className="form-input" type="datetime-local" value={dl.ship}
+              onChange={(e) => setDl({ ...dl, ship: e.target.value })} />
+          </div>
+          <div className="form-group" style={{ marginBottom: 0 }}>
+            <label className="form-label" htmlFor="dl-post">{t('晒单截止')}</label>
+            <input id="dl-post" className="form-input" type="datetime-local" value={dl.post}
+              onChange={(e) => setDl({ ...dl, post: e.target.value })} />
+          </div>
+        </div>
+        <p className="form-hint" style={{ marginTop: 8 }}>
+          {t('顺序要求：报名 ≤ 抽签 ≤ 发货 ≤ 晒单；修改保存后会通知全体成员')}
+        </p>
+        <button className="btn btn-primary btn-sm" style={{ width: 'auto', marginTop: 8 }} onClick={saveDeadlines} disabled={savingDl}>
+          {savingDl ? t('保存中…') : t('保存时间安排')}
+        </button>
+      </div>
 
       <div className="dash-stats">
         <div className="stat-card"><div className="stat-num">{rows.length}</div><div className="stat-label">{t('参与人数')}</div></div>

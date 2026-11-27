@@ -12,7 +12,7 @@ import zlib from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const BASE = 'http://127.0.0.1:8080'
+const BASE = process.env.E2E_BASE || 'http://127.0.0.1:8080' // 生产纪律：默认本地；打测试实例用 E2E_BASE 覆盖
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 const OUT = path.join(__dirname, 'e2e-shots')
 const TEST_IMG = path.join(__dirname, 'test_avatar.png')
@@ -369,7 +369,13 @@ try {
     const drawn = await waitText(A.page, '抽签完成', 15000)
     check('6', '抽签完成提示', drawn)
     check('6', '状态变为已抽签', await waitText(A.page, '已抽签'))
+    // v13 公布门：抽签后结果先给组织者审阅（待公布），确认后参与者才可见
+    check('6', '待公布横幅（结果未对参与者公开）', await waitText(A.page, '结果还没有公布给参与者'))
     await shot(A.page, '12-alice-after-draw')
+    await clickText(A.page, '确认公布结果')
+    const announced = await waitText(A.page, '抽签结果已公布', 15000)
+    check('6', '确认后向全员公布', announced)
+    await shot(A.page, '12b-alice-after-announce')
   })
 
   // ---------- 7. 各自看到我的送礼任务 ----------

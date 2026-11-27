@@ -428,6 +428,32 @@ export default function EventDetailPage() {
           )}
         </div>
 
+        {/* v13 活动时间轴：四个关键截止（空=未设置） */}
+        <div className="gift-card" style={{ marginTop: 16 }}>
+          <h2 className="section-title" style={{ marginBottom: 8 }}>🗓️ {t('关键时间')}</h2>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 14 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <span style={{ color: 'var(--gift-text-secondary)' }}>{t('报名截止')}</span>
+              <b>{event.signUpDeadline ? formatDeadline(event.signUpDeadline) : t('未设置')}</b>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <span style={{ color: 'var(--gift-text-secondary)' }}>{t('抽签截止')}</span>
+              <b>{event.drawDeadline ? formatDeadline(event.drawDeadline) : t('未设置')}</b>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <span style={{ color: 'var(--gift-text-secondary)' }}>{t('发货截止')}</span>
+              <b>{event.shipDeadline ? formatDeadline(event.shipDeadline) : t('未设置')}</b>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <span style={{ color: 'var(--gift-text-secondary)' }}>{t('晒单截止')}</span>
+              <b>{event.postDeadline ? formatDeadline(event.postDeadline) : t('未设置')}</b>
+            </div>
+          </div>
+          <p style={{ marginTop: 8, fontSize: 12, color: 'var(--gift-text-secondary)' }}>
+            {t('时间由组织者设置和调整，变更会通知全员')}
+          </p>
+        </div>
+
         {/* 活动级流程步骤条（信息区之后，操作按钮之前） */}
         <FlowSteps
           state={flowState}
@@ -455,6 +481,29 @@ export default function EventDetailPage() {
               disabled={event.participantCount < 2}
             >
               {event.participantCount < 2 ? t('至少 2 人才能抽签') : t('开始抽签')}
+            </button>
+          </div>
+        )}
+
+        {isOwner && event.status === 'drawn' && !event.drawConfirmed && (
+          <div style={{ marginTop: 16 }}>
+            <p style={{ fontSize: 14, color: 'var(--gift-warning-text)', marginBottom: 8 }}>
+              🎲 {t('抽签已完成——结果还没有公布给参与者。确认后才会通知大家。')}
+            </p>
+            <button
+              className="btn btn-primary"
+              style={{ width: '100%' }}
+              onClick={async () => {
+                try {
+                  await api.post(`/events/${code}/draw/confirm`, {})
+                  toast(t('抽签结果已公布 🎉'))
+                  load()
+                } catch (err) {
+                  toast(err instanceof Error ? err.message : t('操作失败'))
+                }
+              }}
+            >
+              {t('确认公布结果')}
             </button>
           </div>
         )}
@@ -574,6 +623,16 @@ export default function EventDetailPage() {
             </button>
           </div>
         </Modal>
+      )}
+
+      {/* 公布门：抽签结果待组织者确认（参与者看不到送礼对象） */}
+      {joined && event.status === 'drawn' && !event.drawConfirmed && (
+        <div className="gift-card" style={{ marginBottom: 16, borderColor: 'var(--gift-warning-text)' }}>
+          <h2 className="section-title">🎲 {t('抽签结果待公布')}</h2>
+          <p style={{ marginTop: 8, fontSize: 14, color: 'var(--gift-text-secondary)' }}>
+            {t('抽签已经完成，组织者确认后你的送礼任务就会揭晓——稍等一下 🎁')}
+          </p>
+        </div>
       )}
 
       {/* 我的收件信息：创建者自动加入/漏填后可随时补（用户反馈「去哪里填」的入口） */}
@@ -740,6 +799,7 @@ export default function EventDetailPage() {
                   <span style={{ fontWeight: 500 }}>{p.displayName || p.username}</span>
                   <span style={{ display: 'flex', gap: 6 }}>
                     <Badge tone={meta.tone}>{t(meta.label)}</Badge>
+                    {p.overdue && <Badge tone="error">{t('⚠️发货逾期')}</Badge>}
                   </span>
                 </div>
               )

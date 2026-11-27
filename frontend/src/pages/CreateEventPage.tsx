@@ -15,6 +15,10 @@ export default function CreateEventPage() {
   const [note, setNote] = useState('')
   const [budget, setBudget] = useState('100')
   const [drawDate, setDrawDate] = useState('')
+  // v13 活动时间体系：抽签/发货/晒单截止（可选）
+  const [drawDeadline, setDrawDeadline] = useState('')
+  const [shipDeadline, setShipDeadline] = useState('')
+  const [postDeadline, setPostDeadline] = useState('')
   const [maxParticipants, setMaxParticipants] = useState('')
   const [isPublic, setIsPublic] = useState(true)
   const [matchVisibility, setMatchVisibility] = useState<'private' | 'public'>('private')
@@ -189,6 +193,9 @@ export default function CreateEventPage() {
         note: note.trim(),
         budget: Number(budget) || 0,
         drawDate: drawDate ? new Date(drawDate).toISOString() : '',
+        drawDeadline: drawDeadline ? new Date(drawDeadline).toISOString() : '',
+        shipDeadline: shipDeadline ? new Date(shipDeadline).toISOString() : '',
+        postDeadline: postDeadline ? new Date(postDeadline).toISOString() : '',
         maxParticipants: maxParticipants ? Number(maxParticipants) : null,
         isPublic,
         matchVisibility,
@@ -277,7 +284,43 @@ export default function CreateEventPage() {
             value={drawDate}
             onChange={(e) => setDrawDate(e.target.value)}
           />
-          <div className="form-hint">{t('选填，截止后由你手动抽签')}</div>
+          <div className="form-hint">{t('选填，截止后停止加入')}</div>
+        </div>
+
+        <div className="form-group">
+          <label className="form-label" htmlFor="ev-draw-deadline">{t('抽签截止时间（选填）')}</label>
+          <input
+            id="ev-draw-deadline"
+            className="form-input"
+            type="datetime-local"
+            value={drawDeadline}
+            onChange={(e) => setDrawDeadline(e.target.value)}
+          />
+          <div className="form-hint">{t('到点自动抽签，结果经你确认后才公布')}</div>
+        </div>
+
+        <div className="form-group">
+          <label className="form-label" htmlFor="ev-ship-deadline">{t('发货截止时间（选填）')}</label>
+          <input
+            id="ev-ship-deadline"
+            className="form-input"
+            type="datetime-local"
+            value={shipDeadline}
+            onChange={(e) => setShipDeadline(e.target.value)}
+          />
+          <div className="form-hint">{t('前 2 天 / 1 天自动提醒送礼人发货，到期标记逾期')}</div>
+        </div>
+
+        <div className="form-group">
+          <label className="form-label" htmlFor="ev-post-deadline">{t('晒单截止时间（选填）')}</label>
+          <input
+            id="ev-post-deadline"
+            className="form-input"
+            type="datetime-local"
+            value={postDeadline}
+            onChange={(e) => setPostDeadline(e.target.value)}
+          />
+          <div className="form-hint">{t('前 2 天 / 1 天自动提醒收礼人晒单')}</div>
         </div>
 
         <div className="form-group">

@@ -40,6 +40,10 @@ def create_event(user):
     title = str(data.get("title") or "").strip()
     note = str(data.get("note") or "").strip()
     draw_date = str(data.get("drawDate") or "")
+    # v13 活动时间体系：三个可选截止时间（创建时可直接设置；空=不设）
+    draw_dl = str(data.get("drawDeadline") or "").strip()
+    ship_dl = str(data.get("shipDeadline") or "").strip()
+    post_dl = str(data.get("postDeadline") or "").strip()
     try:
         budget = int(data.get("budget") or 0)
     except (TypeError, ValueError):
@@ -72,6 +76,23 @@ def create_event(user):
             return fail("人数上限过大")
     if cover_image and not image_ref_valid(cover_image):
         return fail("封面图过大")
+    # v13 截止时间：可解析 + 顺序校验（报名 ≤ 抽签 ≤ 发货 ≤ 晒单）
+    dl_parsed = {
+        "sign_up_deadline": parse_event_deadline(draw_date),
+        "draw_deadline": parse_event_deadline(draw_dl),
+        "ship_deadline": parse_event_deadline(ship_dl),
+        "post_deadline": parse_event_deadline(post_dl),
+    }
+    for raw, parsed_dt in ((draw_date, dl_parsed["sign_up_deadline"]), (draw_dl, dl_parsed["draw_deadline"]),
+                           (ship_dl, dl_parsed["ship_deadline"]), (post_dl, dl_parsed["post_deadline"])):
+        if raw and parsed_dt is None:
+            return fail(f"时间格式无法解析：{raw}")
+    dl_labels = {"sign_up_deadline": "报名截止", "draw_deadline": "抽签截止", "ship_deadline": "发货截止", "post_deadline": "晒单截止"}
+    dl_order = ("sign_up_deadline", "draw_deadline", "ship_deadline", "post_deadline")
+    for prev, nxt in zip(dl_order, dl_order[1:]):
+        pv, nv = dl_parsed[prev], dl_parsed[nxt]
+        if pv is not None and nv is not None and pv > nv:
+            return fail(f"{dl_labels[prev]}不能晚于{dl_labels[nxt]}")
 
     with DB() as db:
         code = str(uuid.uuid4())
@@ -79,11 +100,12 @@ def create_event(user):
         cur = db.execute(
             """
             INSERT INTO events (code, name, description, budget_min, creator_id, sign_up_deadline,
+                                draw_deadline, ship_deadline, post_deadline,
                                 match_visibility, is_public, max_participants, cover_image, short_code, excluded_pairs)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (code, title, note, budget, user["userId"], draw_date, match_visibility,
-             1 if is_public else 0, max_participants, cover_image, short_code, excluded_pairs),
+            (code, title, note, budget, user["userId"], draw_date, draw_dl, ship_dl, post_dl,
+             match_visibility, 1 if is_public else 0, max_participants, cover_image, short_code, excluded_pairs),
         )
         # 组织者自动加入：创建即参与者（participant_count +1，抽签门槛/人数上限随之计算）。
         # 收件信息取用户资料默认值，与手动 join 同一路径；加入动作不通知任何人（不打扰创建者）。

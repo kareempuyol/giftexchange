@@ -181,6 +181,12 @@ export interface EventInfo {
   maxParticipants?: number | null
   excludedPairs: number[][]
   archived: boolean
+  /** v13 活动时间体系：四个关键截止（空=未设置）+ 抽签结果是否已公布 */
+  signUpDeadline: string
+  drawDeadline: string
+  shipDeadline: string
+  postDeadline: string
+  drawConfirmed: boolean
   /** 我在活动里的收件信息/心愿单（参与者才有；编辑表单预填用） */
   myContact?: MyContact | null
 }
@@ -242,6 +248,8 @@ export interface Participant {
   preferenceComplete: boolean
   joinedAt: string
   status?: MemberStatus
+  /** v13 发货逾期：发货截止已过且未发货 */
+  overdue?: boolean
 }
 
 export type ShipmentState = 'purchase' | 'shipped' | 'received' | 'posted'
