@@ -325,6 +325,53 @@ export default function EventDetailPage() {
   const incompleteCount = participants.filter((p) => !p.contactComplete).length
   const budgetRef = formatMoney(event.budget)
 
+  // 时间轴真实状态（v15）：动作完成后不该再显示倒计时——抽完签显示「已抽签」等
+  const nowMs = Date.now()
+  const deadlinePassed = (value: string) => {
+    if (!value) return false
+    const ts = new Date(value).getTime()
+    return !Number.isNaN(ts) && ts < nowMs
+  }
+  const participantTotal = participants.length
+  const shippedCount = participants.filter((p) => p.status === 'shipped' || p.status === 'posted').length
+  const postedCount = participants.filter((p) => p.status === 'posted').length
+  const allShipped = participantTotal > 0 && shippedCount === participantTotal
+  const allPosted = participantTotal > 0 && postedCount === participantTotal
+  const deadlineNodes: { label: string; raw: string; state: string; tone: 'done' | 'warn' | 'muted' }[] = [
+    {
+      label: t('报名截止'),
+      raw: event.signUpDeadline,
+      state: deadlinePassed(event.signUpDeadline) ? t('已截止') : '',
+      tone: 'muted',
+    },
+    {
+      label: t('抽签截止'),
+      raw: event.drawDeadline,
+      state: event.status === 'drawn' ? (event.drawConfirmed ? t('已抽签') : t('已抽签 · 待公布')) : '',
+      tone: 'done',
+    },
+    {
+      label: t('发货截止'),
+      raw: event.shipDeadline,
+      state: allShipped
+        ? t('已全部发货')
+        : deadlinePassed(event.shipDeadline)
+          ? t('已截止（待发货 {n} 人）', { n: participantTotal - shippedCount })
+          : '',
+      tone: allShipped ? 'done' : 'warn',
+    },
+    {
+      label: t('晒单截止'),
+      raw: event.postDeadline,
+      state: allPosted
+        ? t('已全部晒单')
+        : deadlinePassed(event.postDeadline)
+          ? t('已截止（待晒单 {n} 人）', { n: participantTotal - postedCount })
+          : '',
+      tone: allPosted ? 'done' : 'warn',
+    },
+  ]
+
   return (
     <div className="page-container page-container--wide">
       <div className="page-header">
@@ -432,22 +479,28 @@ export default function EventDetailPage() {
         <div className="gift-card" style={{ marginTop: 16 }}>
           <h2 className="section-title" style={{ marginBottom: 8 }}>🗓️ {t('关键时间')}</h2>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 14 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-              <span style={{ color: 'var(--gift-text-secondary)' }}>{t('报名截止')}</span>
-              <b>{event.signUpDeadline ? formatDeadline(event.signUpDeadline) : t('未设置')}</b>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-              <span style={{ color: 'var(--gift-text-secondary)' }}>{t('抽签截止')}</span>
-              <b>{event.drawDeadline ? formatDeadline(event.drawDeadline) : t('未设置')}</b>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-              <span style={{ color: 'var(--gift-text-secondary)' }}>{t('发货截止')}</span>
-              <b>{event.shipDeadline ? formatDeadline(event.shipDeadline) : t('未设置')}</b>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-              <span style={{ color: 'var(--gift-text-secondary)' }}>{t('晒单截止')}</span>
-              <b>{event.postDeadline ? formatDeadline(event.postDeadline) : t('未设置')}</b>
-            </div>
+            {deadlineNodes.map((node) => (
+              <div key={node.label} style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                <span style={{ color: 'var(--gift-text-secondary)' }}>{node.label}</span>
+                <b
+                  style={{
+                    color: node.state
+                      ? node.tone === 'done'
+                        ? 'var(--gift-brand)'
+                        : node.tone === 'warn'
+                          ? 'var(--gift-warning-text)'
+                          : 'var(--gift-text-secondary)'
+                      : undefined,
+                  }}
+                >
+                  {node.state
+                    ? `${node.tone === 'done' ? '✓ ' : ''}${node.state}`
+                    : node.raw
+                      ? formatDeadline(node.raw)
+                      : t('未设置')}
+                </b>
+              </div>
+            ))}
           </div>
           <p style={{ marginTop: 8, fontSize: 12, color: 'var(--gift-text-secondary)' }}>
             {t('时间由组织者设置和调整，变更会通知全员')}
