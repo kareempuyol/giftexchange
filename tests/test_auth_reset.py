@@ -309,3 +309,28 @@ def test_forgot_password_accepts_email_in_username_field(client):
     # 大小写不敏感：邮箱大写也能匹配
     r = client.post("/api/auth/forgot-password", json={"username": email.upper()})
     assert r.status_code == 200, r.get_json()
+
+
+def test_login_accepts_email(client):
+    """v17：登录支持用户名或邮箱（用户常把邮箱当账号名，只认用户名会一直 401）"""
+    name = "email_login_user"
+    email = "email_login@example.com"
+    r = client.post("/api/auth/register", json={"username": name, "email": email, "password": "Pass123!"})
+    assert r.status_code in (201, 400), r.get_json()
+
+    # 用邮箱登录
+    r = client.post("/api/auth/login", json={"username": email, "password": "Pass123!"})
+    assert r.status_code == 200, r.get_json()
+    assert r.get_json()["data"]["user"]["username"] == name
+
+    # 邮箱大写也认
+    r = client.post("/api/auth/login", json={"username": email.upper(), "password": "Pass123!"})
+    assert r.status_code == 200, r.get_json()
+
+    # 仍支持用户名登录
+    r = client.post("/api/auth/login", json={"username": name, "password": "Pass123!"})
+    assert r.status_code == 200, r.get_json()
+
+    # 密码错误仍 401
+    r = client.post("/api/auth/login", json={"username": email, "password": "wrong"})
+    assert r.status_code == 401

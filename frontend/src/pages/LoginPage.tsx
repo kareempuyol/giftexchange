@@ -63,11 +63,11 @@ export default function LoginPage() {
 
         <form onSubmit={onSubmit}>
           <div className="form-group">
-            <label className="sr-only" htmlFor="login-username">{t('用户名')}</label>
+            <label className="sr-only" htmlFor="login-username">{t('用户名或邮箱')}</label>
             <input
               id="login-username"
               className="form-input"
-              placeholder={t('用户名')}
+              placeholder={t('用户名或邮箱')}
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               autoComplete="username"

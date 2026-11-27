@@ -102,10 +102,11 @@ def login():
         return fail(f"登录尝试过于频繁，请 {retry_after} 秒后再试", 429, headers={"Retry-After": str(retry_after)})
 
     with DB() as db:
-        row = db.get("SELECT * FROM users WHERE username = ?", (username,))
+        # v17：登录同时支持用户名或邮箱（用户常把邮箱/邮箱前缀当账号名，只认用户名会一直 401）
+        row = db.get("SELECT * FROM users WHERE username = ? OR lower(email) = ?", (username, username.lower()))
         if not row:
             record_failed_login(ip, username)
-            return fail("用户名或密码错误", 401)
+            return fail("用户名/邮箱或密码错误", 401)
         if row.get("deactivated"):
             # 审计补齐（I18N2-B）：注销账号的登录尝试同样计入失败（限速 + 结构化日志含 IP/用户名/时间），
             # 避免该分支成为审计盲区；响应语义保持「账号已注销」不变
@@ -113,7 +114,7 @@ def login():
             return fail("账号已注销", 401)
         if not check_password(password, row["password"]):
             record_failed_login(ip, username)
-            return fail("用户名或密码错误", 401)
+            return fail("用户名/邮箱或密码错误", 401)
         clear_login_attempts(ip, username)
         return ok({"token": sign_token(row["id"]), "user": public_user(row)}, "Signed in")
 
