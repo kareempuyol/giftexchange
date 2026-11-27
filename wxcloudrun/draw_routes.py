@@ -8,6 +8,7 @@ from wxcloudrun.helpers import (
     api_preference,
     api_shipment,
     draw_matches,
+    draw_published,
     draw_solvable,
     fail,
     fetch_event,
@@ -79,8 +80,9 @@ def draw(user, code):
 
             # 并发幂等：条件更新 open→drawn 先抢锁；rowcount=0 说明并发下已被其他请求抽过。
             # 抢锁失败时尚未触碰 matches 数据（不删旧、不插新），事务提交无副作用
+            # v13：draw_confirmed=0 → 抽签结果先给组织者审阅（可重抽），确认后才向参与者公布
             cur_status = db.execute(
-                "UPDATE events SET status = 'drawn', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'open'",
+                "UPDATE events SET status = 'drawn', draw_confirmed = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'open'",
                 (event["id"],),
             )
             if cur_status.rowcount == 0:
@@ -88,7 +90,7 @@ def draw(user, code):
 
             # 只有抢锁成功的请求才写 matches（DELETE 旧 + INSERT 新，随 with DB() 事务一并提交）
             matches = _insert_matches(db, event["id"], shuffled)
-            send_draw_notifications(db, event["id"], rows)
+            log_event("draw_complete", event_id=event["id"], participant_count=len(rows))
             return ok(matches, "Draw complete")
     except ValueError as exc:
         return fail(str(exc), 404)
@@ -128,15 +130,46 @@ def redraw(user, code):
                 return fail("互避规则太严格，无法完成抽签，请调整互避设置", 400)
 
             matches = _insert_matches(db, event["id"], shuffled)
-            # 通知所有成员：每次重抽都发（不去重，旧通知保留）
-            for p in rows:
-                notify(
-                    db, p["user_id"], event["id"], None, "draw_redraw",
-                    "抽签已重置 🔄",
-                    "抽签已重置，请查看新的送礼任务",
-                )
-            log_event("draw_redraw", event_id=event["id"], participant_count=len(rows))
+            # v13 公布门：结果已公布过才通知成员（公布前重抽是组织者审阅环节，静默）
+            if draw_published(event):
+                for p in rows:
+                    notify(
+                        db, p["user_id"], event["id"], None, "draw_redraw",
+                        "抽签已重置 🔄",
+                        "抽签已重置，请查看新的送礼任务",
+                    )
+            log_event("draw_redraw", event_id=event["id"], participant_count=len(rows), silent=not draw_published(event))
             return ok(matches, "Redraw complete")
+    except ValueError as exc:
+        return fail(str(exc), 404)
+
+
+@api.route("/events/<code>/draw/confirm", methods=["POST"])
+@login_required
+def confirm_draw(user, code):
+    """确认公布抽签结果（v13 公布门）：仅组织者；抽签后先审阅/重抽，确认后才通知参与者。
+
+    幂等：重复确认安全（条件更新 draw_confirmed 0→1，rowcount=0 说明已公布过）。
+    公布动作触发 send_draw_notifications（draw_result 通知全员）。
+    """
+    try:
+        with DB() as db:
+            event = fetch_event(db, code)
+            if event["creator_id"] != user["userId"]:
+                return fail("仅创建者可确认公布", 403)
+            if event["status"] != "drawn":
+                return fail("活动尚未抽签", 400)
+            cur = db.execute(
+                "UPDATE events SET draw_confirmed = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND draw_confirmed = 0",
+                (event["id"],),
+            )
+            if cur.rowcount == 0:
+                # 已公布过（含 v13 前的旧活动）：幂等成功，不重复发通知
+                return ok({"published": True}, "结果已公布")
+            rows = participant_rows(db, event["id"])
+            send_draw_notifications(db, event["id"], rows)
+            log_event("draw_published", event_id=event["id"], participant_count=len(rows))
+            return ok({"published": True}, "抽签结果已公布")
     except ValueError as exc:
         return fail(str(exc), 404)
 
@@ -152,6 +185,9 @@ def event_matches(user, code):
             participant = db.get("SELECT id FROM participants WHERE event_id = ? AND user_id = ?", (event["id"], user["userId"]))
             is_creator = event["creator_id"] == user["userId"]
             is_public = (event.get("match_visibility") or "private") == "public"
+            # v13 公布门：公布前配对只给组织者看（审阅用），public 可见性也要等公布后生效
+            if not is_creator and not draw_published(event):
+                return fail("抽签结果待组织者确认后公布", 403)
             if not is_creator and (not is_public or not participant):
                 return fail("抽签结果仅创建者可见", 403)
 
@@ -192,6 +228,9 @@ def my_match(user, code):
     try:
         with DB() as db:
             event = fetch_event(db, code)
+            # v13 公布门：抽签结果在组织者确认前，任何人（含组织者自己）都看不到送礼对象
+            if event["status"] == "drawn" and not draw_published(event):
+                return fail("抽签结果待组织者确认后公布", 403)
             me = db.get("SELECT id FROM participants WHERE event_id = ? AND user_id = ?", (event["id"], user["userId"]))
             if not me:
                 return ok(None)

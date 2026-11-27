@@ -14,6 +14,8 @@ from wxcloudrun.helpers import (
     body,
     current_user_row,
     draw_deadline_passed,
+    draw_published,
+    event_deadline_passed,
     event_visible_to,
     fail,
     fetch_event,
@@ -26,6 +28,7 @@ from wxcloudrun.helpers import (
     participant_payload,
     participant_rows,
     parse_datetime,
+    parse_event_deadline,
     validate_participant_payload,
 )
 
@@ -592,6 +595,93 @@ def update_my_contact(user, code):
         return fail(message, 404 if message == "活动不存在或已失效" else 400)
 
 
+@api.route("/events/<code>/deadlines", methods=["PUT"])
+@login_required
+def update_deadlines(user, code):
+    """修改活动四个关键截止时间（仅组织者）：报名/抽签/发货/晒单。
+
+    - 校验：各字段可空（清空=不设截止）；可解析（ISO/日期）；时间顺序
+      报名 ≤ 抽签 ≤ 发货 ≤ 晒单（仅对同时设置的相邻对校验）。
+    - 变更有 diff 才通知全员（deadline_changed，含原时间→新时间）；同值保存不打扰。
+    """
+    try:
+        with DB() as db:
+            event = fetch_event(db, code)
+            if event["creator_id"] != user["userId"]:
+                return fail("仅创建者可修改时间安排", 403)
+            if event.get("archived"):
+                return fail("活动已归档，不可修改", 400)
+            data = body()
+            fields = {
+                "sign_up_deadline": data.get("signUpDeadline"),
+                "draw_deadline": data.get("drawDeadline"),
+                "ship_deadline": data.get("shipDeadline"),
+                "post_deadline": data.get("postDeadline"),
+            }
+            # 全空值=不设置；解析失败的脏值直接拒绝（避免存入无法解析的时间）
+            for key, raw in fields.items():
+                if raw is None or str(raw).strip() == "":
+                    fields[key] = ""
+                elif parse_event_deadline(raw) is None:
+                    return fail(f"时间格式无法解析：{raw}", 400)
+                else:
+                    fields[key] = str(raw).strip()
+            # 顺序校验：相邻对都设置时必须递增（报名 ≤ 抽签 ≤ 发货 ≤ 晒单）
+            order = ("sign_up_deadline", "draw_deadline", "ship_deadline", "post_deadline")
+            parsed = {k: parse_event_deadline(v) for k, v in fields.items()}
+            labels = {"sign_up_deadline": "报名截止", "draw_deadline": "抽签截止", "ship_deadline": "发货截止", "post_deadline": "晒单截止"}
+            for prev, nxt in zip(order, order[1:]):
+                pv, nv = parsed[prev], parsed[nxt]
+                if pv is not None and nv is not None and pv > nv:
+                    return fail(f"{labels[prev]}不能晚于{labels[nxt]}", 400)
+
+            # diff（同值保存不发通知）
+            changed = {
+                k: (str(event.get(k) or ""), v)
+                for k, v in fields.items()
+                if str(event.get(k) or "") != v
+            }
+            if not changed:
+                return ok(api_event(fetch_event(db, code)), "时间安排未变化")
+
+            db.execute(
+                """
+                UPDATE events
+                SET sign_up_deadline = ?, draw_deadline = ?, ship_deadline = ?, post_deadline = ?,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (fields["sign_up_deadline"], fields["draw_deadline"], fields["ship_deadline"], fields["post_deadline"], event["id"]),
+            )
+            # 变更通知全员（participants + 组织者；旧活动组织者可能不在 participants 里）
+            diff_text = "；".join(
+                f"{labels[k]} {_fmt_deadline(old)} → {_fmt_deadline(new)}" for k, (old, new) in changed.items()
+            )
+            targets = {p["user_id"] for p in participant_rows(db, event["id"])}
+            targets.add(event["creator_id"])
+            for uid in targets:
+                notify(
+                    db, uid, event["id"], None, "deadline_changed",
+                    "活动时间有变 🗓️",
+                    f"「{event['name']}」时间安排调整：{diff_text}",
+                )
+            log_event("deadlines_updated", event_id=event["id"], changed=list(changed))
+            return ok(api_event(fetch_event(db, code)), "时间安排已更新")
+    except ValueError as exc:
+        message = str(exc)
+        return fail(message, 404 if message == "活动不存在或已失效" else 400)
+
+
+def _fmt_deadline(raw):
+    """通知文案里的时间显示：2026-12-25T20:00 → 12-25 20:00；纯日期原样；空 → 未设置"""
+    if not raw:
+        return "未设置"
+    value = str(raw)
+    if "T" in value:
+        return value.replace("T", " ")[:16]
+    return value
+
+
 def _my_contact_payload(db, event_id, user_id):
     """我在活动里的收件信息（给前端编辑表单预填；仅本人可见的接口使用）。"""
     row = db.get(
@@ -664,6 +754,18 @@ def member_status(row, match_row):
     return "joined"
 
 
+def _ship_overdue(event, match_row):
+    """发货逾期（v13）：结果已公布 + 发货截止已过 + 该成员的送礼 match 尚未发货。"""
+    if event["status"] != "drawn" or not draw_published(event):
+        return False
+    if not event_deadline_passed(event, "ship_deadline"):
+        return False
+    shipped = bool(match_row) and (
+        match_row.get("giver_shipment_status") not in (None, "", "pending") or bool(match_row.get("giver_tracking_number"))
+    )
+    return not shipped
+
+
 @api.route("/events/<code>/participants")
 @login_required
 def participants(user, code):
@@ -687,6 +789,8 @@ def participants(user, code):
                     "preferenceComplete": bool(row.get("preference_likes") or row.get("preference_dislikes") or row.get("preference_notes")),
                     "joinedAt": str(row.get("created_at") or ""),
                     "status": member_status(row, match_by_participant.get(row["id"]) or {}),
+                    # v13 发货逾期：发货截止已过且该成员的送礼 match 未发货（前端出 ⚠️ 徽标）
+                    "overdue": _ship_overdue(event, match_by_participant.get(row["id"]) or {}),
                 }
                 for row in rows
             ]

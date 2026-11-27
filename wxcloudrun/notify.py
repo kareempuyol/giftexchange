@@ -22,8 +22,17 @@ DEFAULT_PREFS = {
 PREF_BY_TYPE = {
     "deadline_48h": "deadline",
     "deadline_24h": "deadline",
+    "deadline_changed": "deadline",
+    "ship_due_48h": "deadline",
+    "ship_due_24h": "deadline",
+    "ship_overdue": "deadline",
+    "post_due_48h": "deadline",
+    "post_due_24h": "deadline",
+    "post_overdue": "deadline",
     "draw_result": "draw",
     "draw_redraw": "draw",
+    "draw_auto": "draw",
+    "draw_auto_failed": "draw",
     "gift_posted": "giftReceived",
     "gift_wall_unlocked": "giftReceived",
     "participant_joined": "remind",
@@ -107,6 +116,22 @@ def _reminder_sent(db, event_id, type_name):
         (event_id, type_name),
     )
     return row is not None
+
+
+def _reminder_sent_for_user(db, event_id, user_id, type_name):
+    """按人去重：该 event_id + user_id + type 是否已发过（v13 发货/晒单逐人提醒用）。"""
+    row = db.get(
+        "SELECT id FROM notifications WHERE event_id = ? AND user_id = ? AND type = ? LIMIT 1",
+        (event_id, user_id, type_name),
+    )
+    return row is not None
+
+
+def notify_event_once(db, user_id, event_id, type_name, title, message):
+    """给单个用户发一次性活动通知（按 event+user+type 去重）。返回 True=本次新发送。"""
+    if _reminder_sent_for_user(db, event_id, user_id, type_name):
+        return False
+    return notify(db, user_id, event_id, None, type_name, title, message)
 
 
 def notify_deadline_approaching(db, event, hours):

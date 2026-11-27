@@ -92,6 +92,9 @@ def join_event(client, headers, code):
 def draw(client, headers, code):
     r = client.post(f"/api/events/{code}/draw", headers=headers)
     assert r.status_code == 200, r.get_json()
+    # v13 公布门：结果确认公布后才可见
+    r2 = client.post(f"/api/events/{code}/draw/confirm", headers=headers)
+    assert r2.status_code == 200, r2.get_json()
     return r.get_json()["data"]
 
 

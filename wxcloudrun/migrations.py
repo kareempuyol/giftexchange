@@ -205,6 +205,18 @@ MIGRATIONS = [
             _add_column("users", "wishlist_visible", mysql="TINYINT DEFAULT 0", sqlite="INTEGER DEFAULT 0"),
         ],
     },
+    {
+        "version": 13,
+        "name": "events 活动时间体系：draw/ship/post 截止 + draw_confirmed 公布门",
+        "up": [
+            # 三个截止时间（可空=未设置，保持现行为）；纯 expand 不回填，存量行 NULL 无影响
+            _add_column("events", "draw_deadline", mysql="TEXT", sqlite="TEXT"),
+            _add_column("events", "ship_deadline", mysql="TEXT", sqlite="TEXT"),
+            _add_column("events", "post_deadline", mysql="TEXT", sqlite="TEXT"),
+            # 公布门：NULL=旧活动（视为已公布，保住存量行为）/ 0=已抽签待组织者确认 / 1=已确认公布
+            _add_column("events", "draw_confirmed", mysql="TINYINT", sqlite="INTEGER"),
+        ],
+    },
 ]
 
 

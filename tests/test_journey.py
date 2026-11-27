@@ -179,6 +179,7 @@ class TestLogisticsDegradationCopy:
         assert join_event(client, h2, ev["code"]).status_code == 201
         assert join_event(client, h3, ev["code"]).status_code == 201
         assert client.post(f"/api/events/{ev['code']}/draw", headers=h1).status_code == 200
+        assert client.post(f"/api/events/{ev['code']}/draw/confirm", headers=h1).status_code == 200
         match = my_giving_match(client, h2, ev["code"])
         return h2, ev["code"], match["matchId"]
 
@@ -239,6 +240,7 @@ class TestLogisticsDegradationCopy:
         assert join_event(client, h2, ev["code"]).status_code == 201
         assert join_event(client, h3, ev["code"]).status_code == 201
         assert client.post(f"/api/events/{ev['code']}/draw", headers=h1).status_code == 200
+        assert client.post(f"/api/events/{ev['code']}/draw/confirm", headers=h1).status_code == 200
         match = my_giving_match(client, h2, ev["code"])
         code = ev["code"]
 

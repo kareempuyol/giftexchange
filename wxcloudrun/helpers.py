@@ -82,6 +82,13 @@ def api_event(row):
         "budget": row.get("budget_min") or 0,
         "note": row.get("description") or "",
         "drawDate": row.get("sign_up_deadline") or "",
+        # v13 活动时间体系：四个关键截止（drawDate 是 sign_up_deadline 的历史别名，保留兼容）
+        "signUpDeadline": row.get("sign_up_deadline") or "",
+        "drawDeadline": row.get("draw_deadline") or "",
+        "shipDeadline": row.get("ship_deadline") or "",
+        "postDeadline": row.get("post_deadline") or "",
+        # 公布门：抽签后结果是否已向参与者公布（0=待组织者确认）
+        "drawConfirmed": draw_published(row),
         "status": row["status"],
         "matchVisibility": row.get("match_visibility") or "private",
         "ownerId": row["creator_id"],
@@ -796,3 +803,40 @@ def draw_deadline_passed(event):
     if deadline.tzinfo is None:
         deadline = deadline.replace(tzinfo=timezone.utc)
     return datetime.now(timezone.utc) >= deadline
+
+
+def parse_event_deadline(raw):
+    """解析活动时间字段（v13 三个新截止字段共用）→ aware datetime；无法解析/为空返回 None。
+
+    三种存储格式（与 jobs.parse_deadline 同语义）：
+      - ISO 带时区（前端 toISOString）：2026-12-25T12:00:00.000Z
+      - 无时区 datetime-local：2026-12-25T20:00 → 按 UTC 处理
+      - 纯日期：2026-12-25 → 当天 23:59:59（截止到当天结束）
+    """
+    if not raw:
+        return None
+    value = str(raw).strip()
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    if not any(sep in value for sep in ("T", "t", " ")):
+        dt = dt.replace(hour=23, minute=59, second=59)
+    return dt
+
+
+def event_deadline_passed(event, field):
+    """event[field]（draw_deadline/ship_deadline/post_deadline）是否已过；未设置视为未到"""
+    dt = parse_event_deadline(event.get(field))
+    return dt is not None and datetime.now(timezone.utc) >= dt
+
+
+def draw_published(event):
+    """抽签结果是否已向参与者公布（公布门）。
+
+    draw_confirmed 语义：NULL=旧活动（v13 之前抽签即公布，保存量行为）/
+    0=已抽签待组织者确认 / 1=已确认公布。仅 0 为未公布。
+    """
+    return event.get("draw_confirmed") != 0
