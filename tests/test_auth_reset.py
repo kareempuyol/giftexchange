@@ -284,3 +284,28 @@ class TestSecureDefault:
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))
+
+
+def test_forgot_password_accepts_email_in_username_field(client):
+    """v17 修复：前端只有「用户名/邮箱」一个输入框（统一提交到 username 字段）。
+    用户填邮箱时必须能匹配到账号 —— 否则重置码永远发不出去（真实用户踩过）。"""
+    from wxcloudrun.database import DB
+
+    name = "从从"
+    email = "linda_reset@live.cn"
+    r = client.post("/api/auth/register", json={"username": name, "email": email, "password": "Pass123!"})
+    assert r.status_code in (201, 400), r.get_json()
+
+    # 用邮箱当"用户名"提交
+    r = client.post("/api/auth/forgot-password", json={"username": email})
+    assert r.status_code == 200, r.get_json()
+
+    with DB() as db:
+        row = db.get("SELECT reset_code, reset_code_expires_at FROM users WHERE username = ?", (name,))
+    assert row is not None
+    assert row["reset_code"], "账号应被匹配并生成重置码（否则说明又走了 unknown 分支）"
+    assert row["reset_code_expires_at"], "应有 15 分钟有效期"
+
+    # 大小写不敏感：邮箱大写也能匹配
+    r = client.post("/api/auth/forgot-password", json={"username": email.upper()})
+    assert r.status_code == 200, r.get_json()

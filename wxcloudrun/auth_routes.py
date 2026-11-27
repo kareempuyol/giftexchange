@@ -141,7 +141,8 @@ def forgot_password():
 
     安全（P0 修复）：重置码绝不默认返回给请求方（否则任意人可重置他人密码）。
     - 默认（生产）：响应不含 code，应由邮件/短信通道异步下发；当前无通道时
-      服务端 log_event 记录 code 供运维取用，前端提示「重置码已发送」。
+      重置码存于 users.reset_code（15 分钟 TTL），运维可直接读库取用（不写日志，
+      避免长期日志泄露可用凭证）。
     - 演示模式：显式设置环境变量 RESET_CODE_IN_RESPONSE=1 时响应才返回 code
       （仅限本地演示，上线不得开启）。
     - 账号不存在统一返回 200（无 code），不泄露账号是否注册（防枚举）。
@@ -159,10 +160,15 @@ def forgot_password():
 
     demo_mode = os.getenv("RESET_CODE_IN_RESPONSE", "0").strip().lower() in ("1", "true", "yes")
     with DB() as db:
+        # v17 修复：前端只有「用户名/邮箱」一个输入框（统一放在 username 字段提交），
+        # 因此这里必须同时按用户名和邮箱匹配，否则用户填邮箱永远查不到账号（从从踩过）。
         if username:
-            row = db.get("SELECT id FROM users WHERE username = ?", (username,))
+            row = db.get(
+                "SELECT id FROM users WHERE username = ? OR lower(email) = ?",
+                (username, username.lower()),
+            )
         else:
-            row = db.get("SELECT id FROM users WHERE email = ?", (email,))
+            row = db.get("SELECT id FROM users WHERE lower(email) = ?", (email,))
         if not row:
             # 统一 200（无 code）：防账号枚举（原 404 会暴露账号是否注册）
             log_event("password_reset_unknown", account=account)
