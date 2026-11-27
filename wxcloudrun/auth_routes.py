@@ -8,6 +8,7 @@ from flask import request
 
 from wxcloudrun.auth import check_password, hash_password, sign_token
 from wxcloudrun.database import DB, integrity_errors
+from wxcloudrun.emailer import send_email, smtp_configured
 from wxcloudrun.helpers import (
     SETTING_DEFINITIONS,
     _split_env,
@@ -165,11 +166,11 @@ def forgot_password():
         # 因此这里必须同时按用户名和邮箱匹配，否则用户填邮箱永远查不到账号（从从踩过）。
         if username:
             row = db.get(
-                "SELECT id FROM users WHERE username = ? OR lower(email) = ?",
+                "SELECT id, username, email FROM users WHERE username = ? OR lower(email) = ?",
                 (username, username.lower()),
             )
         else:
-            row = db.get("SELECT id FROM users WHERE lower(email) = ?", (email,))
+            row = db.get("SELECT id, username, email FROM users WHERE lower(email) = ?", (email,))
         if not row:
             # 统一 200（无 code）：防账号枚举（原 404 会暴露账号是否注册）
             log_event("password_reset_unknown", account=account)
@@ -181,6 +182,22 @@ def forgot_password():
             "UPDATE users SET reset_code = ?, reset_code_expires_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
             (code, expires.isoformat(), row["id"]),
         )
+        # 邮件下发重置码：无邮箱/发信失败都只记日志，对外响应保持一致（防账号枚举）
+        to_addr = str(row.get("email") or "").strip()
+        if to_addr:
+            mail_body = (
+                f"你好 {row['username']}：\n\n"
+                f"你的「互送礼物」重置密码验证码是：{code}\n\n"
+                f"有效期 15 分钟。如果这不是你本人的操作，请忽略本邮件，你的密码不会改变。\n\n"
+                f"—— 互送礼物（gift2026.hubertliu.fun）\n"
+            )
+            sent, reason = send_email(db, to_addr, "【互送礼物】重置密码验证码", mail_body)
+            if sent:
+                log_event("password_reset_email_sent", user_id=row["id"])
+            else:
+                log_event("password_reset_email_failed", user_id=row["id"], reason=reason)
+        else:
+            log_event("password_reset_email_missing", user_id=row["id"])
         log_event("password_reset_code_issued", user_id=row["id"])
         payload = {"expiresIn": 15 * 60}
         if demo_mode:
@@ -417,6 +434,34 @@ def export_data(user):
             "joinedEvents": joined_events,
             "giftPosts": gift_posts,
         })
+
+
+@api.route("/admin/smtp-test", methods=["POST"])
+@admin_required
+def admin_smtp_test(user):
+    """管理员自测 SMTP 配置：真实发一封测试邮件，返回 SMTP 的原始结果。
+
+    用于配置后立即验证（未配置/授权码错/端口不通都能看到具体原因）。
+    """
+    data = body()
+    with DB() as db:
+        if not smtp_configured(db):
+            return fail("SMTP 未配置：请先在系统设置里填 smtp_host/username/password")
+        to_addr = str(data.get("to") or "").strip() or str(user.get("email") or "").strip()
+        if not to_addr:
+            return fail("请提供收件邮箱（或先给自己填一个邮箱）")
+        ok_sent, reason = send_email(
+            db,
+            to_addr,
+            "【互送礼物】SMTP 配置测试",
+            "这是一封测试邮件。\n\n如果你收到了它，说明系统的邮件通道工作正常——"
+            "「忘记密码」的重置码也会通过这个通道发给用户。\n\n"
+            "—— 互送礼物（gift2026.hubertliu.fun）\n",
+        )
+        log_event("admin_smtp_test", to=to_addr, ok=ok_sent, reason=reason)
+        if ok_sent:
+            return ok({"to": to_addr}, f"测试邮件已发送到 {to_addr}")
+        return fail(f"发送失败：{reason}")
 
 
 @api.route("/admin/settings")

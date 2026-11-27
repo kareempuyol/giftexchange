@@ -124,9 +124,19 @@ export default function ForgotPasswordPage() {
                 borderRadius: 'var(--gift-radius-md)',
               }}
             >
-              {t('重置码已生成：')}<strong>{generatedCode}</strong>
-              <br />
-              {t('演示模式直接显示，生产环境将通过邮件发送；请在 15 分钟内完成重置。')}
+              {generatedCode ? (
+                <>
+                  {t('重置码已生成：')}<strong>{generatedCode}</strong>
+                  <br />
+                  {t('演示模式直接显示，生产环境将通过邮件发送；请在 15 分钟内完成重置。')}
+                </>
+              ) : (
+                <>
+                  <strong>{t('重置码已发送到你的绑定邮箱')}</strong>
+                  <br />
+                  {t('15 分钟内有效。若没收到，请检查垃圾邮件箱，或确认注册邮箱填写正确。')}
+                </>
+              )}
             </div>
 
             <div className="form-group">

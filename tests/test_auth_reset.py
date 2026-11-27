@@ -334,3 +334,48 @@ def test_login_accepts_email(client):
     # 密码错误仍 401
     r = client.post("/api/auth/login", json={"username": email, "password": "wrong"})
     assert r.status_code == 401
+
+
+def test_forgot_password_sends_email(client, monkeypatch):
+    """忘记密码：重置码通过邮件通道发送（不返回给请求方）"""
+    from wxcloudrun import auth_routes
+
+    sent = {}
+
+    def fake_send(db, to_addr, subject, body, **kwargs):
+        sent["to"] = to_addr
+        sent["subject"] = subject
+        sent["body"] = body
+        return True, ""
+
+    monkeypatch.setattr(auth_routes, "send_email", fake_send)
+    name = "mail_user"
+    email = "mail_user@example.com"
+    client.post("/api/auth/register", json={"username": name, "email": email, "password": "Pass123!"})
+
+    r = client.post("/api/auth/forgot-password", json={"username": email})
+    assert r.status_code == 200
+    payload = r.get_json()["data"]
+    # 测试 fixture 处于演示模式（RESET_CODE_IN_RESPONSE=1）会回传 code；生产不得开启
+    if payload.get("code"):
+        assert payload["code"] in sent["body"], "邮件正文应包含与接口一致的重置码"
+    assert sent["to"] == email
+    assert "验证码" in sent["subject"]
+    assert "15 分钟" in sent["body"]
+
+
+def test_forgot_password_survives_email_failure(client, monkeypatch):
+    """发信失败必须静默降级：仍返回 200（不泄露账号存在性），重置码照常入库"""
+    from wxcloudrun import auth_routes
+    from wxcloudrun.database import DB
+
+    monkeypatch.setattr(auth_routes, "send_email", lambda *a, **k: (False, "TimeoutError: timed out"))
+    name = "mail_fail_user"
+    email = "mail_fail@example.com"
+    client.post("/api/auth/register", json={"username": name, "email": email, "password": "Pass123!"})
+
+    r = client.post("/api/auth/forgot-password", json={"username": name})
+    assert r.status_code == 200
+    with DB() as db:
+        row = db.get("SELECT reset_code FROM users WHERE username = ?", (name,))
+    assert row["reset_code"], "发信失败也要保留重置码（可由运维取出）"
