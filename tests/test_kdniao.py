@@ -253,3 +253,112 @@ class TestSuccessParse:
 
         params = list(inspect.signature(helpers.query_kdniao_tracking).parameters)
         assert params == ["db", "carrier", "tracking_number"]
+
+
+# ===== v15：统一入口 query_tracking（UApiPro 免注册免费通道 + 快递鸟可选）=====
+
+def _fake_uapi_ok(carrier, tracking_number, api_key=""):
+    return {
+        "tracking_number": tracking_number,
+        "carrier_code": "shunfeng",
+        "carrier_name": "顺丰速运",
+        "track_count": 1,
+        "tracks": [{"time": "2026-11-27 15:30:00", "context": "快件已签收"}],
+    }
+
+
+def test_dispatch_falls_back_to_uapi_without_kdniao_keys(monkeypatch):
+    """未配快递鸟 key → 自动走 UApiPro 免费通道"""
+    calls = {"uapi": 0, "kdniao": 0}
+
+    def fake_uapi(carrier, tracking_number, api_key=""):
+        calls["uapi"] += 1
+        return _fake_uapi_ok(carrier, tracking_number)
+
+    def fake_kdniao(ebid, key, carrier, tracking_number):
+        calls["kdniao"] += 1
+        raise AssertionError("不应走快递鸟")
+
+    monkeypatch.setattr(helpers, "_uapi_http_query", fake_uapi)
+    monkeypatch.setattr(helpers, "_kdniao_http_query", fake_kdniao)
+    helpers._kdniao_cache.clear()
+
+    with DB() as db:
+        success, summary, detail = helpers.query_tracking(db, "shunfeng", "SF1234567890123")
+    assert success is True
+    assert "顺丰" in summary and "签收" in summary
+    assert calls == {"uapi": 1, "kdniao": 0}
+
+
+def test_dispatch_uses_kdniao_when_configured(monkeypatch):
+    """配了快递鸟 key → 走快递鸟"""
+    calls = {"uapi": 0, "kdniao": 0}
+
+    def fake_uapi(carrier, tracking_number, api_key=""):
+        calls["uapi"] += 1
+        return _fake_uapi_ok(carrier, tracking_number)
+
+    def fake_kdniao(ebid, key, carrier, tracking_number):
+        calls["kdniao"] += 1
+        return {"Success": True, "State": "3", "Traces": [{"AcceptTime": "2026-11-27 10:00:00", "AcceptStation": "已签收"}]}
+
+    monkeypatch.setattr(helpers, "_uapi_http_query", fake_uapi)
+    monkeypatch.setattr(helpers, "_kdniao_http_query", fake_kdniao)
+    helpers._kdniao_cache.clear()
+
+    with DB() as db:
+        db.execute("INSERT INTO app_settings (key_name, value) VALUES ('kdniao_ebusiness_id', '123')")
+        db.execute("INSERT INTO app_settings (key_name, value) VALUES ('kdniao_app_key', 'abc')")
+        success, summary, detail = helpers.query_tracking(db, "shunfeng", "SF0001")
+    assert success is True
+    assert calls == {"uapi": 0, "kdniao": 1}
+
+
+def test_dispatch_provider_uapi_forces_free_channel(monkeypatch):
+    """provider=uapi 时即便有快递鸟 key 也用 UApiPro"""
+    calls = {"uapi": 0}
+
+    def fake_uapi(carrier, tracking_number, api_key=""):
+        calls["uapi"] += 1
+        return _fake_uapi_ok(carrier, tracking_number)
+
+    monkeypatch.setattr(helpers, "_uapi_http_query", fake_uapi)
+    helpers._kdniao_cache.clear()
+    with DB() as db:
+        db.execute("INSERT INTO app_settings (key_name, value) VALUES ('tracking_provider', 'uapi')")
+        db.execute("INSERT INTO app_settings (key_name, value) VALUES ('kdniao_ebusiness_id', '123')")
+        db.execute("INSERT INTO app_settings (key_name, value) VALUES ('kdniao_app_key', 'abc')")
+        success, summary, detail = helpers.query_tracking(db, "shunfeng", "SF0002")
+    assert success is True
+    assert calls["uapi"] == 1
+
+
+def test_uapi_no_tracking_data_degrades(monkeypatch):
+    """UApiPro 404（NO_TRACKING_DATA）→ 静默降级，不抛异常、不缓存"""
+    monkeypatch.setattr(
+        helpers, "_uapi_http_query",
+        lambda carrier, tn, api_key="": {"code": "NO_TRACKING_DATA", "message": "暂无物流信息"},
+    )
+    helpers._kdniao_cache.clear()
+    with DB() as db:
+        success, summary, detail = helpers.query_tracking(db, "", "YT0000000000000")
+    assert success is False
+    assert summary == ""
+    assert "no tracking data" in detail
+
+
+def test_uapi_result_parsed_and_cached(monkeypatch):
+    """成功结果进缓存：同单号第二次不再外呼"""
+    calls = {"n": 0}
+
+    def fake_uapi(carrier, tracking_number, api_key=""):
+        calls["n"] += 1
+        return _fake_uapi_ok(carrier, tracking_number)
+
+    monkeypatch.setattr(helpers, "_uapi_http_query", fake_uapi)
+    helpers._kdniao_cache.clear()
+    with DB() as db:
+        r1 = helpers.query_tracking(db, "shunfeng", "SF9999")
+        r2 = helpers.query_tracking(db, "shunfeng", "SF9999")
+    assert r1 == r2
+    assert calls["n"] == 1

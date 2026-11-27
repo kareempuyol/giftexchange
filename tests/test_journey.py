@@ -184,16 +184,26 @@ class TestLogisticsDegradationCopy:
         return h2, ev["code"], match["matchId"]
 
     def test_not_configured_copy_and_no_refresh(self, client, monkeypatch):
-        h2, code, match_id = self._setup_shipped_match(client, monkeypatch, "nc")
-        r = client.put(
-            f"/api/events/{code}/shipment",
-            json={"matchId": match_id, "carrier": "SF", "trackingNumber": "JN123456", "status": "shipped"},
-            headers=h2,
-        )
-        assert r.status_code == 200, r.get_json()
-        shipment = r.get_json()["data"]  # PUT /shipment 的 data 即 api_shipment 形状
-        assert shipment["trackingSummary"] == "暂未接入物流查询，可通过单号自行查询"
-        assert shipment["trackingRefreshable"] is False
+        """物流总开关关闭 → 「未接入」文案且不可刷新（v15：uapi 免费通道默认开启）。"""
+        from wxcloudrun.database import DB
+
+        with DB() as db:
+            db.execute("DELETE FROM app_settings WHERE key_name = 'shipment_tracking_enabled'")
+            db.execute("INSERT INTO app_settings (key_name, value) VALUES ('shipment_tracking_enabled', 'false')")
+        try:
+            h2, code, match_id = self._setup_shipped_match(client, monkeypatch, "nc")
+            r = client.put(
+                f"/api/events/{code}/shipment",
+                json={"matchId": match_id, "carrier": "SF", "trackingNumber": "JN123456", "status": "shipped"},
+                headers=h2,
+            )
+            assert r.status_code == 200, r.get_json()
+            shipment = r.get_json()["data"]  # PUT /shipment 的 data 即 api_shipment 形状
+            assert shipment["trackingSummary"] == "暂未接入物流查询，可通过单号自行查询"
+            assert shipment["trackingRefreshable"] is False
+        finally:
+            with DB() as db:
+                db.execute("DELETE FROM app_settings WHERE key_name = 'shipment_tracking_enabled'")
 
     def test_query_failure_copy_and_refresh_success(self, client, monkeypatch):
         import wxcloudrun.gift_routes as gift_routes
@@ -202,7 +212,7 @@ class TestLogisticsDegradationCopy:
 
         # 第一次发货：KDNiao 查询失败（模拟外呼异常）
         monkeypatch.setattr(
-            gift_routes, "query_kdniao_tracking", lambda db, carrier, num: (False, "", "boom")
+            gift_routes, "query_tracking", lambda db, carrier, num: (False, "", "boom")
         )
         r = client.put(
             f"/api/events/{code}/shipment",
@@ -223,7 +233,7 @@ class TestLogisticsDegradationCopy:
         # 手动刷新：重试成功 → summary 更新、不可再刷新
         monkeypatch.setattr(
             gift_routes,
-            "query_kdniao_tracking",
+            "query_tracking",
             lambda db, carrier, num: (True, "已签收 | 最新：包裹已送达", []),
         )
         r = client.post(f"/api/events/{code}/shipment/refresh", json={"matchId": match_id}, headers=h2)

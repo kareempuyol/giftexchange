@@ -16,7 +16,7 @@ from wxcloudrun.helpers import (
     notify,
     ok,
     participant_rows,
-    query_kdniao_tracking,
+    query_tracking,
     tracking_degradation_copy,
 )
 
@@ -503,7 +503,7 @@ def update_shipment(user, code):
             # 单号未变化时保留旧 summary（否则同单号重复提交会把已存摘要清空）
             tracking_summary = old_row.get("tracking_summary") or ""
             if status != "pending" and tracking_number and shipment_changed:
-                success, summary, detail = query_kdniao_tracking(db, carrier, tracking_number)
+                success, summary, detail = query_tracking(db, carrier, tracking_number)
                 if success:
                     tracking_summary = summary
                 else:
@@ -580,7 +580,7 @@ def refresh_shipment_tracking(user, code):
                 return fail("未找到对应的送礼任务")
             if not row.get("tracking_number"):
                 return fail("还没有物流单号")
-            success, summary, detail = query_kdniao_tracking(db, row.get("carrier") or "", row["tracking_number"])
+            success, summary, detail = query_tracking(db, row.get("carrier") or "", row["tracking_number"])
             tracking_summary = summary if success else tracking_degradation_copy(detail)
             db.execute(
                 "UPDATE matches SET tracking_summary = ?, tracking_updated_at = CURRENT_TIMESTAMP WHERE id = ?",

@@ -33,10 +33,11 @@ site = Blueprint("site", __name__)
 SETTING_DEFINITIONS = {
     "site_name": {"label": "Site name", "default": "Gift Exchange", "type": "text"},
     "registration_enabled": {"label": "Allow registration", "default": "true", "type": "boolean"},
-    "shipment_tracking_enabled": {"label": "Enable shipment tracking", "default": "false", "type": "boolean"},
+    "shipment_tracking_enabled": {"label": "Enable shipment tracking", "default": "true", "type": "boolean"},
     "tracking_provider": {"label": "Tracking provider", "default": "kdniao", "type": "select"},
     "kdniao_ebusiness_id": {"label": "KDNiao business ID", "default": "", "type": "secret"},
     "kdniao_app_key": {"label": "KDNiao app key", "default": "", "type": "secret"},
+    "uapi_api_key": {"label": "UApiPro API key (free tier)", "default": "", "type": "secret"},
     "cors_origin": {"label": "CORS origin", "default": "*", "type": "text"},
     "app_base_url": {"label": "App base URL", "default": "", "type": "text"},
     "smtp_host": {"label": "SMTP host", "default": "", "type": "text"},
@@ -571,7 +572,7 @@ def _kdniao_http_query(ebusiness_id, app_key, carrier, tracking_number):
         headers={"Content-Type": "application/x-www-form-urlencoded;charset=utf-8"},
         method="POST",
     )
-    with _urlreq.urlopen(req, timeout=_KDNIAO_TIMEOUT_SECONDS) as resp:
+    with _urlreq.urlopen(req, timeout=_KDNIAO_TIMEOUT_SECONDS, context=_tracking_ssl_context()) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
@@ -629,6 +630,102 @@ def query_kdniao_tracking(db, carrier, tracking_number):
         return outcome
     except Exception as exc:
         # 静默降级：超时/网络/解析异常一律不抛到路由层
+        return False, "", str(exc)
+
+
+# ===== 物流查询统一入口（UApiPro 免注册免费 + 快递鸟可选）=====
+_UAPI_TRACKING_URL = "https://uapis.cn/api/v1/misc/tracking/query"
+
+
+def _tracking_ssl_context():
+    """物流外呼的 SSL context：优先 certifi（本机 Python 可能无系统 CA）。失败返回 None。"""
+    try:
+        import ssl as _ssl
+
+        import certifi as _certifi
+
+        return _ssl.create_default_context(cafile=_certifi.where())
+    except Exception:
+        return None
+
+
+def _uapi_http_query(carrier, tracking_number, api_key=""):
+    """UApiPro 快递查询（GET）。无 Key=访客（仅 2 次/月）；免费账号 Key=3500 积分/月。无缓存、无降级。"""
+    import urllib.request as _urlreq
+    import urllib.parse as _urlparse
+
+    params = {"tracking_number": tracking_number}
+    if carrier:
+        params["carrier_code"] = carrier  # 传了更快；不传由服务端自动识别
+    url = _UAPI_TRACKING_URL + "?" + _urlparse.urlencode(params)
+    headers = {"User-Agent": "giftexchange/1.0"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    req = _urlreq.Request(url, headers=headers)
+    ctx = _tracking_ssl_context()
+    try:
+        with _urlreq.urlopen(req, timeout=_KDNIAO_TIMEOUT_SECONDS, context=ctx) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except _urlreq.HTTPError as exc:  # 404 = NO_TRACKING_DATA（暂无轨迹）
+        body = exc.read().decode("utf-8", errors="replace")
+        try:
+            return json.loads(body)
+        except ValueError:
+            return {"code": f"HTTP {exc.code}", "message": body[:120]}
+
+
+def _uapi_result_to_summary(result):
+    """UApiPro 响应 -> (success, summary, detail)。tracks 按倒序返回，[0] 为最新。"""
+    if result.get("code") == "NO_TRACKING_DATA":
+        return False, "", "no tracking data"
+    if result.get("code") in {"INVALID_API_KEY", "VISITOR_MONTHLY_LIMIT_EXCEEDED", "UNAUTHORIZED"}:
+        return False, "", str(result.get("code"))
+    tracks = result.get("tracks") or []
+    if not tracks:
+        return False, "", str(result.get("message") or result.get("code") or "no tracking data")
+    latest = tracks[0] or {}
+    carrier_name = str(result.get("carrier_name") or "")
+    context = str(latest.get("context") or "")
+    summary = f"{carrier_name}：{context}" if carrier_name else context
+    return True, summary[:120], ""
+
+
+def query_tracking(db, carrier, tracking_number):
+    """统一物流查询入口（v15）：按 tracking_provider 分发。
+
+    - provider='kdniao'（默认）：配了快递鸟 key 走快递鸟（500 次/天免费）；
+      未配 key 自动回退 UApiPro（免注册、免费额度），保证开箱即可查物流。
+    - provider='uapi'：只用 UApiPro。
+    成功结果按 (carrier, tracking_number) 缓存 6h（与快递鸟共用缓存）。
+    """
+    key = (carrier or "", tracking_number or "")
+    if not tracking_number:
+        return False, "", "empty tracking number"
+    cached = _kdniao_cache_get(key)
+    if cached is not None:
+        return cached
+
+    # 总开关：未开启物流查询时不发起任何外呼，直接给「未接入」文案
+    if str(setting_value(db, "shipment_tracking_enabled") or "").strip().lower() in {"false", "0", "off", "no"}:
+        return False, "", KDNIAO_NOT_CONFIGURED
+    provider = (setting_value(db, "tracking_provider") or "kdniao").strip().lower()
+    if provider == "kdniao":
+        has_keys = bool(
+            setting_value(db, "kdniao_ebusiness_id").strip() and setting_value(db, "kdniao_app_key").strip()
+        )
+        if not has_keys:
+            provider = "uapi"  # 未配置 key → 自动用免费通道
+    if provider != "uapi":
+        return query_kdniao_tracking(db, carrier, tracking_number)
+
+    try:
+        outcome = _uapi_result_to_summary(
+            _uapi_http_query(key[0], key[1], setting_value(db, "uapi_api_key").strip())
+        )
+        if outcome[0]:
+            _kdniao_cache_set(key, outcome)
+        return outcome
+    except Exception as exc:  # 静默降级：超时/网络/解析一律不抛到路由层
         return False, "", str(exc)
 
 
