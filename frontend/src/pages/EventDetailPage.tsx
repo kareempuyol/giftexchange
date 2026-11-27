@@ -531,9 +531,9 @@ export default function EventDetailPage() {
               className="btn btn-primary"
               style={{ flex: 1 }}
               onClick={() => setConfirmDraw(true)}
-              disabled={event.participantCount < 2}
+              disabled={event.participantCount < 3}
             >
-              {event.participantCount < 2 ? t('至少 2 人才能抽签') : t('开始抽签')}
+              {event.participantCount < 3 ? t('至少 3 人才能抽签') : t('开始抽签')}
             </button>
           </div>
         )}

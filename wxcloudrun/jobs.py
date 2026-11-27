@@ -129,7 +129,7 @@ def _scan_auto_draw(db, now):
                                  f"「{event['name']}」互避规则太严格，自动抽签无法完成。请调整互避设置后手动抽签。"):
                 sent += 1
             continue
-        shuffled, draw_ok = draw_matches(rows, excluded)
+        pairs, draw_ok = draw_matches(rows, excluded)
         if not draw_ok:
             if notify_event_once(db, event["creator_id"], event["id"], "draw_auto_failed",
                                  "无法自动抽签 ⚠️",
@@ -144,7 +144,7 @@ def _scan_auto_draw(db, now):
         )
         if cur.rowcount == 0:
             continue
-        _insert_matches(db, event["id"], shuffled)
+        _insert_matches(db, event["id"], pairs)
         if notify_event_once(db, event["creator_id"], event["id"], "draw_auto",
                              "已自动抽签 🎲",
                              f"「{event['name']}」抽签截止已到，已自动完成抽签。请审阅结果（可重新抽签），确认后向参与者公布。"):

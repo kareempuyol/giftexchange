@@ -22,9 +22,11 @@ from wxcloudrun.helpers import (
 )
 
 
-def _insert_matches(db, event_id, shuffled):
+def _insert_matches(db, event_id, pairs):
     """删除该活动旧 matches（连同 gift_likes 点赞，双引擎 FK 级联兜底）并写入新结果。
 
+    v17：pairs = [(giver_row, receiver_row), ...]（draw_matches 已返回显式配对，
+    不再假设"环形 i→i+1"，以支持均匀错排/多环结构）。
     返回新 matches 列表（含 id/giver/receiver 的 API 形状）。调用方需先完成
     状态校验与可解性预判，本函数不做业务判断，随 with DB() 事务一并提交。
     """
@@ -34,8 +36,7 @@ def _insert_matches(db, event_id, shuffled):
     )
     db.execute("DELETE FROM matches WHERE event_id = ?", (event_id,))
     matches = []
-    for index, giver in enumerate(shuffled):
-        receiver = shuffled[(index + 1) % len(shuffled)]
+    for giver, receiver in pairs:
         cur = db.execute(
             "INSERT INTO matches (event_id, giver_id, receiver_id) VALUES (?, ?, ?)",
             (event_id, giver["id"], receiver["id"]),
@@ -65,15 +66,15 @@ def draw(user, code):
 
             rows = participant_rows(db, event["id"])
             if len(rows) < 2:
-                return fail("至少需要 2 人才能抽签")
+                return fail("至少需要 3 人才能抽签")
             excluded = parse_excluded_pairs(event.get("excluded_pairs"))
             n = len(rows)
             # 预判：数学上无解的组合在抽签前直接拒绝，给出明确提示
             if not draw_solvable(n, excluded):
                 if n == 2:
-                    return fail("至少需要 3 人才能完成抽签（2 人只能互送，失去随机性）", 400)
+                    return fail("至少需要 3 人才能抽签", 400)
                 return fail("互避规则太严格，无法完成抽签，请调整互避设置", 400)
-            shuffled, draw_ok = draw_matches(rows, excluded)
+            pairs, draw_ok = draw_matches(rows, excluded)
             if not draw_ok:
                 # 兜底：随机重试仍失败（如互避对过于密集），不写任何数据、不改状态
                 return fail("互避规则太严格，无法完成抽签，请调整互避设置", 400)
@@ -89,7 +90,7 @@ def draw(user, code):
                 return fail("活动已抽签完成", 409)
 
             # 只有抢锁成功的请求才写 matches（DELETE 旧 + INSERT 新，随 with DB() 事务一并提交）
-            matches = _insert_matches(db, event["id"], shuffled)
+            matches = _insert_matches(db, event["id"], pairs)
             log_event("draw_complete", event_id=event["id"], participant_count=len(rows))
             return ok(matches, "Draw complete")
     except ValueError as exc:
@@ -116,20 +117,20 @@ def redraw(user, code):
 
             rows = participant_rows(db, event["id"])
             if len(rows) < 2:
-                return fail("至少需要 2 人才能抽签")
+                return fail("至少需要 3 人才能抽签")
             excluded = parse_excluded_pairs(event.get("excluded_pairs"))
             n = len(rows)
             # 预判：数学上无解的组合在删除旧结果前直接拒绝，旧 matches 保留
             if not draw_solvable(n, excluded):
                 if n == 2:
-                    return fail("至少需要 3 人才能完成抽签（2 人只能互送，失去随机性）", 400)
+                    return fail("至少需要 3 人才能抽签", 400)
                 return fail("互避规则太严格，无法完成抽签，请调整互避设置", 400)
-            shuffled, draw_ok = draw_matches(rows, excluded)
+            pairs, draw_ok = draw_matches(rows, excluded)
             if not draw_ok:
                 # 兜底：随机重试仍失败（如互避对过于密集），不删旧数据
                 return fail("互避规则太严格，无法完成抽签，请调整互避设置", 400)
 
-            matches = _insert_matches(db, event["id"], shuffled)
+            matches = _insert_matches(db, event["id"], pairs)
             # v13 公布门：结果已公布过才通知成员（公布前重抽是组织者审阅环节，静默）
             if draw_published(event):
                 for p in rows:

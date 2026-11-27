@@ -127,7 +127,7 @@ class TestCreatorAutoJoin:
         # 1 人时抽签门槛仍生效：提示至少 2 人
         r = client.post(f"/api/events/{ev['code']}/draw", headers=h1)
         assert r.status_code == 400, r.get_json()
-        assert "至少需要 2 人" in r.get_json()["message"]
+        assert "至少需要 3 人" in r.get_json()["message"]
 
     def test_creator_join_is_idempotent_rejected(self, client):
         h1, _uid1 = register_and_login(client, "j_creator2")
