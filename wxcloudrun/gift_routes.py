@@ -8,7 +8,9 @@ from wxcloudrun.helpers import (
     api_shipment,
     body,
     fail,
+    event_posts_complete,
     fetch_event,
+    giver_revealed,
     image_ref_valid,
     login_required,
     notify,
@@ -77,6 +79,7 @@ def received_gift(user, code):
                 SELECT m.id, m.note, m.shipment_status, m.carrier, m.tracking_number,
                        m.shipped_at, m.tracking_updated_at, m.tracking_summary,
                        m.received_at, m.gift_rating, m.gift_review, m.gift_photo_url, m.gift_privacy,
+                       m.guess_user_id,
                        p.user_id AS giver_user_id, u.username, u.display_name
                 FROM matches m
                 JOIN participants p ON p.id = m.giver_id
@@ -87,15 +90,27 @@ def received_gift(user, code):
             )
             if not row:
                 return ok(None)
+            # 单向匿名：送礼人身份在「全员晒单完成 / 晒单截止到点」后才揭晓
+            revealed = giver_revealed(db, event)
+            guess = None
+            if row.get("guess_user_id"):
+                g = db.get("SELECT id, username, display_name FROM users WHERE id = ?", (row["guess_user_id"],))
+                if g:
+                    guess = {"userId": g["id"], "displayName": g.get("display_name") or g["username"]}
             return ok(
                 {
                     "matchId": row["id"],
-                    "giverId": row["giver_user_id"],
-                    "giverName": row["username"],
-                    "giverDisplayName": row.get("display_name") or row["username"],
+                    # 揭晓前不外泄送礼人身份（giverId/名字全为空，前端显示「神秘朋友」）
+                    "giverRevealed": revealed,
+                    "giverId": row["giver_user_id"] if revealed else None,
+                    "giverName": row["username"] if revealed else "",
+                    "giverDisplayName": (row.get("display_name") or row["username"]) if revealed else "",
                     "note": row.get("note") or "",
                     "shipment": api_shipment(row),
                     "giftPost": gift_post(row),
+                    # 晒单时的猜测（可空）；揭晓后给出对错
+                    "guess": guess,
+                    "guessCorrect": (guess is not None and int(guess["userId"]) == int(row["giver_user_id"])) if (revealed and guess) else None,
                 }
             )
     except ValueError as exc:
@@ -129,6 +144,17 @@ def update_received_gift(user, code):
         return fail("晒图隐私设置无效")
     if photo_url and not image_ref_valid(photo_url):
         return fail("照片过大")
+    # 单向匿名：晒单时可选猜「谁送的」（猜自己无意义；须是本活动参与者）
+    guess_user_id = data.get("guessUserId")
+    if guess_user_id not in (None, "", 0):
+        try:
+            guess_user_id = int(guess_user_id)
+        except (TypeError, ValueError):
+            return fail("猜测的参与者无效", 400)
+        if guess_user_id == int(user["userId"]):
+            return fail("不能猜自己", 400)
+    else:
+        guess_user_id = None
 
     try:
         with DB() as db:
@@ -136,14 +162,26 @@ def update_received_gift(user, code):
             me = db.get("SELECT id FROM participants WHERE event_id = ? AND user_id = ?", (event["id"], user["userId"]))
             if not me:
                 return fail("你不是该活动的参与者", 403)
+            if guess_user_id is not None:
+                guessed = db.get(
+                    "SELECT id FROM participants WHERE event_id = ? AND user_id = ?",
+                    (event["id"], guess_user_id),
+                )
+                if not guessed:
+                    return fail("猜测的参与者不在该活动中", 400)
+            # 揭晓后不再接受改猜测（身份已公开，猜了没意义）
+            if giver_revealed(db, event):
+                cur_guess = db.get("SELECT guess_user_id FROM matches WHERE id = ?", (match_id,))
+                guess_user_id = (cur_guess or {}).get("guess_user_id")
             cur = db.execute(
                 """
                 UPDATE matches
                 SET received_at = COALESCE(received_at, CURRENT_TIMESTAMP),
-                    gift_rating = ?, gift_review = ?, gift_photo_url = ?, gift_privacy = ?
+                    gift_rating = ?, gift_review = ?, gift_photo_url = ?, gift_privacy = ?,
+                    guess_user_id = COALESCE(?, guess_user_id)
                 WHERE id = ? AND event_id = ? AND receiver_id = ?
                 """,
-                (rating_value, review, photo_url, privacy, match_id, event["id"], me["id"]),
+                (rating_value, review, photo_url, privacy, guess_user_id, match_id, event["id"], me["id"]),
             )
             if cur.rowcount == 0:
                 return fail("未找到对应的送礼任务")
@@ -186,6 +224,21 @@ def update_received_gift(user, code):
                         "gift_wall_unlocked",
                         "礼物墙已解锁 🎉",
                         "所有礼物都已晒出，快去礼物墙看看吧！",
+                    )
+            # 统一揭晓（单向匿名）：全员晒单完成 → 通知全员「揭晓时刻」（event+type 去重，只发一次）
+            if event_posts_complete(db, event["id"]) and not db.get(
+                "SELECT id FROM notifications WHERE event_id = ? AND type = 'gift_reveal' LIMIT 1",
+                (event["id"],),
+            ):
+                for p in participant_rows(db, event["id"]):
+                    notify(
+                        db,
+                        p["user_id"],
+                        event["id"],
+                        None,
+                        "gift_reveal",
+                        "揭晓时刻 🎭",
+                        "所有礼物都晒完了——来看看你的神秘朋友是谁吧！",
                     )
             return ok(gift_post(row), "晒图已保存")
     except ValueError as exc:
@@ -282,9 +335,12 @@ def gift_wall(user, code):
                         tuple(ids) + (user["userId"],),
                     ):
                         liked_by_me.add(lrow["match_id"])
+            # 单向匿名：揭晓前礼物墙不署名（前端显示「神秘朋友」）
+            revealed = giver_revealed(db, event)
             return ok(
                 {
                     "unlocked": unlocked,
+                    "revealed": revealed,
                     "posted": posted,
                     "total": total,
                     "title": event["name"],
@@ -300,7 +356,7 @@ def gift_wall(user, code):
                     "items": [
                         {
                             "matchId": row["id"],
-                            "giverName": row.get("giver_display_name") or row["giver_username"],
+                            "giverName": (row.get("giver_display_name") or row["giver_username"]) if revealed else "",
                             "receiverName": row.get("receiver_display_name") or row["receiver_username"],
                             "privacy": row.get("gift_privacy") or "photo",
                             "giftPost": gift_post(row),
@@ -490,7 +546,7 @@ def update_shipment(user, code):
                     row["id"],
                     "shipment_sent",
                     "你的礼物已发货",
-                    f"{row.get('giver_display_name') or row.get('giver_username')} 已填写快递信息，请留意收件。",
+                    "你的神秘朋友已发出礼物，记得留意收件 📦（物流单号可在活动页查看）",
                 )
             return ok(api_shipment(row), "发货信息已保存")
     except ValueError as exc:

@@ -1055,6 +1055,10 @@ function ReceivedGiftSection({ code }: { code: string }) {
   const [photoUrl, setPhotoUrl] = useState('')
   const [privacy, setPrivacy] = useState<GiftPrivacy>('photo')
   const [saving, setSaving] = useState(false)
+  // 单向匿名：猜猜谁送的（可选）
+  const { user } = useAuth()
+  const [participants, setParticipants] = useState<Participant[]>([])
+  const [guessId, setGuessId] = useState<number | ''>('')
   // 删除晒图：二次确认弹窗
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -1071,7 +1075,12 @@ function ReceivedGiftSection({ code }: { code: string }) {
         setReview(data.giftPost.review || '')
         setPhotoUrl(data.giftPost.photoUrl || '')
         setPrivacy(data.giftPost.privacy || 'photo')
+        setGuessId(data.guess?.userId ?? '')
       }
+      // 猜测选项：活动参与者（排除自己）
+      api.get<{ participants: Participant[] }>(`/events/${code}/participants`)
+        .then((d) => setParticipants(d.participants || []))
+        .catch(() => setParticipants([]))
     } catch {
       setReceived(null) // 非参与者/无匹配：隐藏该区块
     } finally {
@@ -1131,6 +1140,7 @@ function ReceivedGiftSection({ code }: { code: string }) {
         review: review.trim(),
         photoUrl: photoUrl.trim(),
         privacy,
+        ...(received.giverRevealed ? {} : { guessUserId: guessId || undefined }),
       })
       toast(t('晒图成功 🎉'))
       setEditing(false)
@@ -1144,6 +1154,8 @@ function ReceivedGiftSection({ code }: { code: string }) {
 
   if (loading || !received) return null
   const giverName = received.giverDisplayName || received.giverName
+  const revealed = !!received.giverRevealed
+  const giverLabel = revealed ? giverName : t('神秘朋友')
   const posted = !!received.giftPost.receivedAt
   const curPrivacy: GiftPrivacy = received.giftPost.privacy || 'photo'
 
@@ -1152,9 +1164,21 @@ function ReceivedGiftSection({ code }: { code: string }) {
       <h2 className="section-title">{t('🎁 我收到的礼物')}</h2>
       <p style={{ marginTop: 8, fontSize: 14, color: 'var(--gift-text-secondary)' }}>
         {posted
-          ? t('来自 {giverName} 的礼物，你已晒出（{privacy}）', { giverName, privacy: t(PRIVACY_LABEL[curPrivacy]) })
-          : t('来自 {giverName} 的礼物 —— 晒出后，礼物墙就离解锁更近一步 🎀', { giverName })}
+          ? t('来自 {giverName} 的礼物，你已晒出（{privacy}）', { giverName: giverLabel, privacy: t(PRIVACY_LABEL[curPrivacy]) })
+          : t('来自 {giverName} 的礼物 —— 晒出后，礼物墙就离解锁更近一步 🎀', { giverName: giverLabel })}
       </p>
+      {!revealed && (
+        <p style={{ marginTop: 4, fontSize: 13, color: 'var(--gift-brand)' }}>
+          {t('🎭 送礼人保密中——全员晒单完成后统一揭晓（也可以先猜一猜）')}
+        </p>
+      )}
+      {revealed && received.guess && (
+        <p style={{ marginTop: 4, fontSize: 13, color: 'var(--gift-text-secondary)' }}>
+          {received.guessCorrect
+            ? t('🎯 你猜的是 {name}——猜对啦！', { name: received.guess.displayName })
+            : t('🎯 你猜的是 {name}，实际上是 {real} 送的～', { name: received.guess.displayName, real: giverLabel })}
+        </p>
+      )}
 
       {posted && !editing ? (
         <div style={{ marginTop: 12 }}>
@@ -1232,6 +1256,25 @@ function ReceivedGiftSection({ code }: { code: string }) {
           </div>
 
           {/* 隐私形式 */}
+          {!revealed && (
+            <div>
+              <div className="form-label">{t('猜猜是谁送的（可选）🎭')}</div>
+              <select
+                className="form-input"
+                value={guessId}
+                onChange={(e) => setGuessId(e.target.value ? Number(e.target.value) : '')}
+              >
+                <option value="">{t('不猜，留个悬念')}</option>
+                {participants
+                  .filter((p) => p.userId !== user?.id)
+                  .map((p) => (
+                    <option key={p.userId} value={p.userId}>{p.displayName || p.username}</option>
+                  ))}
+              </select>
+              <p className="form-hint">{t('全员晒单完成后统一揭晓；猜对了会有小彩蛋 🎁')}</p>
+            </div>
+          )}
+
           <div>
             <div className="form-label">{t('晒图形式')}</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

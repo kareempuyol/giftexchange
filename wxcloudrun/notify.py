@@ -34,6 +34,7 @@ PREF_BY_TYPE = {
     "draw_auto": "draw",
     "draw_auto_failed": "draw",
     "gift_posted": "giftReceived",
+    "gift_reveal": "giftReceived",
     "gift_wall_unlocked": "giftReceived",
     "budget_changed": "remind",
     "participant_joined": "remind",

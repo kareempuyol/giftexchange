@@ -281,7 +281,7 @@ export default function GiftWallPage() {
                 <div className="gw-item-body" aria-hidden={!isRevealed}>
                   <div className="gw-item-header">
                     <div className="gw-people">
-                      {item.giverName}
+                      {item.giverName || t('神秘朋友')}
                       <span className="gw-arrow">→</span>
                       {item.receiverName}
                     </div>

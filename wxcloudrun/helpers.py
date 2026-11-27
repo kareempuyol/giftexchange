@@ -840,3 +840,33 @@ def draw_published(event):
     0=已抽签待组织者确认 / 1=已确认公布。仅 0 为未公布。
     """
     return event.get("draw_confirmed") != 0
+
+
+def event_posts_complete(db, event_id):
+    """全员晒单完成：抽签后所有收礼 match 都已晒图（gift_rating/review/photo 任一非空）。
+
+    与礼物墙「已收货」里程碑（received_at）不同：这里要求晒单，用于单向匿名揭晓。
+    """
+    total = db.get("SELECT COUNT(*) AS c FROM matches WHERE event_id = ?", (event_id,))
+    unposted = db.get(
+        "SELECT COUNT(*) AS c FROM matches WHERE event_id = ? "
+        "AND gift_rating IS NULL AND gift_review IS NULL AND gift_photo_url IS NULL",
+        (event_id,),
+    )
+    if not total or int(total["c"] or 0) == 0:
+        return False
+    return int(unposted["c"] or 0) == 0
+
+
+def giver_revealed(db, event):
+    """送礼人是否已揭晓（单向匿名）：
+
+    - 已抽签 + 全员晒单完成 → 统一揭晓
+    - 或晒单截止已过 → 兜底揭晓（避免个别成员不晒导致永远不揭晓）
+    未抽签/未公布 → 不揭晓。
+    """
+    if event.get("status") != "drawn":
+        return False
+    if event_deadline_passed(event, "post_deadline"):
+        return True
+    return event_posts_complete(db, event["id"])

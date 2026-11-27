@@ -336,12 +336,18 @@ export interface GiftWall {
 /** GET /api/events/<code>/received-gift 返回：我作为收礼人收到的礼物 */
 export interface ReceivedGift {
   matchId: number
-  giverId: number
+  giverId: number | null
   giverName: string
   giverDisplayName: string
+  /** 单向匿名：送礼人是否已揭晓（全员晒单完成 / 晒单截止到点） */
+  giverRevealed: boolean
   note: string
   shipment: Shipment
   giftPost: GiftPost
+  /** 晒单时猜测的送礼人（揭晓前也可回读自己的猜测） */
+  guess?: { userId: number; displayName: string } | null
+  /** 揭晓后：猜对为 true，猜错 false，没猜为 null */
+  guessCorrect?: boolean | null
 }
 
 export interface NotificationItem {

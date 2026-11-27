@@ -18,7 +18,7 @@
 from datetime import datetime, timedelta, timezone
 
 from wxcloudrun.database import DB, init_schema
-from wxcloudrun.helpers import draw_matches, draw_published, draw_solvable, parse_excluded_pairs, participant_rows
+from wxcloudrun.helpers import draw_matches, draw_published, draw_solvable, notify, parse_excluded_pairs, participant_rows
 from wxcloudrun.notify import notify_deadline_approaching, notify_event_once
 
 # 提前提醒的时间点（小时）。每个档位对同一活动只发一次（notify 内部去重）。
@@ -73,6 +73,7 @@ def _scan(db, now):
     sent += _scan_auto_draw(db, now)
     sent += _scan_ship_reminders(db, now)
     sent += _scan_post_reminders(db, now)
+    sent += _scan_reveal_fallback(db, now)
     return sent
 
 
@@ -244,6 +245,34 @@ def _scan_post_reminders(db, now):
                                      "晒单截止临近 ⏰",
                                      f"「{event['name']}」距离晒单截止不到 {hours} 小时，收到礼物记得来晒单。"):
                     sent += 1
+    return sent
+
+
+def _scan_reveal_fallback(db, now):
+    """单向匿名兜底揭晓：晒单截止已过且尚未发过揭晓通知的活动 → 通知全员一次。
+
+    正常揭晓时机是「全员晒单完成」（晒单保存时触发）；本扫描兜底个别成员
+    始终不晒单的情况，避免送礼人身份永远不公开。
+    """
+    events = db.all(
+        "SELECT id, name, post_deadline FROM events WHERE status = 'drawn' "
+        "AND post_deadline IS NOT NULL AND post_deadline != ''"
+    )
+    sent = 0
+    for event in events:
+        deadline = parse_deadline(event["post_deadline"])
+        if deadline is None or now < deadline:
+            continue
+        row = db.get(
+            "SELECT id FROM notifications WHERE event_id = ? AND type = 'gift_reveal' LIMIT 1",
+            (event["id"],),
+        )
+        if row:
+            continue
+        for p in participant_rows(db, event["id"]):
+            notify(db, p["user_id"], event["id"], None, "gift_reveal",
+                   "揭晓时刻 🎭", "晒单截止已到——来看看你的神秘朋友是谁吧！")
+            sent += 1
     return sent
 
 

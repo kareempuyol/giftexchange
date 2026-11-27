@@ -217,6 +217,14 @@ MIGRATIONS = [
             _add_column("events", "draw_confirmed", mysql="TINYINT", sqlite="INTEGER"),
         ],
     },
+    {
+        "version": 14,
+        "name": "matches.guess_user_id 晒单时猜送礼人（单向匿名揭晓）",
+        "up": [
+            # 收礼人晒单时可选猜「谁送的」；可空=没猜。纯 expand，存量行 NULL 无影响
+            _add_column("matches", "guess_user_id", mysql="INTEGER", sqlite="INTEGER"),
+        ],
+    },
 ]
 
 
