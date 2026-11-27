@@ -9,7 +9,7 @@ import { useToast } from '../components/Toast'
 import PosterModal, { PosterData } from '../components/PosterModal'
 import Modal from '../components/Modal'
 import SafeImage from '../components/SafeImage'
-import { formatDeadline, formatMoney } from '../utils/format'
+import { formatDeadline, formatMoney, ratingLabel } from '../utils/format'
 import { usePageTitle } from '../utils/usePageTitle'
 import { t, useLocale } from '../i18n'
 
@@ -1084,11 +1084,7 @@ function JoinForm({
 // ===== 我收到的礼物：晒图（评分 + 评价 + 照片 + 隐私形式） =====
 // 晒图不阻塞（Luna 独到项）：privacy='text' 时只写评价也能晒出，礼物墙照常解锁；
 // 'blur' 前端传原图但标记模糊，礼物墙 CSS 模糊展示、点击查看原图（后端不做图像处理）。
-const PRIVACY_OPTIONS: { value: GiftPrivacy; label: string; hint: string }[] = [
-  { value: 'photo', label: '📷 公开照片', hint: '照片直接展示在礼物墙' },
-  { value: 'text', label: '📝 仅文字', hint: '不传照片，只写评价也能晒出' },
-  { value: 'blur', label: '🌫️ 模糊照片', hint: '照片模糊展示，点击可查看原图' },
-]
+
 
 const PRIVACY_LABEL: Record<GiftPrivacy, string> = {
   photo: '📷 公开照片',
@@ -1173,16 +1169,12 @@ function ReceivedGiftSection({ code }: { code: string }) {
 
   const submit = async () => {
     if (!received) return
+    if (!photoUrl.trim()) {
+      toast(t('请上传一张礼物照片'), 'error')
+      return
+    }
     if (rating < 1 || rating > 5) {
-      toast(t('请先给礼物评分 ⭐'), 'error')
-      return
-    }
-    if (!review.trim()) {
-      toast(t('请填写评价内容'), 'error')
-      return
-    }
-    if (privacy !== 'text' && !photoUrl.trim()) {
-      toast(t('请上传一张照片（或选择「仅文字」模式）'), 'error')
+      toast(t('先给礼物打个分吧 ⭐'), 'error')
       return
     }
     setSaving(true)
@@ -1192,7 +1184,6 @@ function ReceivedGiftSection({ code }: { code: string }) {
         rating,
         review: review.trim(),
         photoUrl: photoUrl.trim(),
-        privacy,
         ...(received.giverRevealed ? {} : { guessUserId: guessId || undefined }),
       })
       toast(t('晒图成功 🎉'))
@@ -1236,10 +1227,15 @@ function ReceivedGiftSection({ code }: { code: string }) {
       {posted && !editing ? (
         <div style={{ marginTop: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <span className="gw-stars" aria-label={t('评分 {rating}/5', { rating })}>
-              {[1, 2, 3, 4, 5].map((n) => (
-                <span key={n} className={n <= (received.giftPost.rating || 0) ? 'gw-star on' : 'gw-star'}>★</span>
-              ))}
+            <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span className="gw-stars" aria-label={t('评分 {rating}/5', { rating })}>
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <span key={n} className={n <= (received.giftPost.rating || 0) ? 'gw-star on' : 'gw-star'}>★</span>
+                ))}
+              </span>
+              {ratingLabel(received.giftPost.rating) && (
+                <b style={{ fontSize: 14, color: 'var(--gift-brand)' }}>{t(ratingLabel(received.giftPost.rating))}</b>
+              )}
             </span>
             <div style={{ display: 'flex', gap: 8 }}>
               <button type="button" className="btn btn-ghost btn-sm" style={{ width: 'auto' }} onClick={startEdit}>
@@ -1275,37 +1271,44 @@ function ReceivedGiftSection({ code }: { code: string }) {
         </div>
       ) : (
         <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {/* 评分 */}
-          <div>
-            <div className="form-label">{t('评分 *')}</div>
-            <div className="gw-stars" style={{ fontSize: 28, cursor: 'pointer' }}>
-              {[1, 2, 3, 4, 5].map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  className={`gw-star${n <= rating ? ' on' : ''}`}
-                  style={{ background: 'none', border: 'none', fontSize: 28, padding: '0 4px', cursor: 'pointer', minWidth: 40, minHeight: 40 }}
-                  onClick={() => setRating(n)}
-                  aria-label={t('{n} 星', { n })}
-                >
-                  ★
-                </button>
-              ))}
-            </div>
-          </div>
+          {/* 照片：唯一必填项之一（上传完自动预览） */}
+          <ImageUpload value={photoUrl} onChange={setPhotoUrl} label={t('上传礼物照片 *')} />
 
-          {/* 评价 */}
+          {/* 文字：≤200 字 */}
           <div>
-            <label className="form-label" htmlFor="received-review">{t('评价（选填）')}</label>
+            <label className="form-label" htmlFor="received-review">{t('说点什么（选填，200 字以内）')}</label>
             <textarea
               id="received-review"
               className="form-textarea"
               placeholder={t('收到礼物想说点什么？')}
               value={review}
               onChange={(e) => setReview(e.target.value)}
-              maxLength={500}
+              maxLength={200}
               rows={3}
             />
+            <p className="form-hint" style={{ margin: 0, textAlign: 'right' }}>{review.length}/200</p>
+          </div>
+
+          {/* 评分：从夯到拉完了 */}
+          <div>
+            <div className="form-label">{t('打个分 *')}</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <div className="gw-stars" style={{ fontSize: 28, cursor: 'pointer' }}>
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    className={`gw-star${n <= rating ? ' on' : ''}`}
+                    style={{ background: 'none', border: 'none', fontSize: 28, padding: '0 4px', cursor: 'pointer', minWidth: 40, minHeight: 40 }}
+                    onClick={() => setRating(n)}
+                    aria-label={t('{n} 星', { n })}
+                  >
+                    ★
+                  </button>
+                ))}
+              </div>
+              <b style={{ color: 'var(--gift-brand)', fontSize: 15 }}>{rating >= 1 ? t(ratingLabel(rating)) : ''}</b>
+            </div>
           </div>
 
           {/* 隐私形式 */}
@@ -1324,55 +1327,7 @@ function ReceivedGiftSection({ code }: { code: string }) {
                     <option key={p.userId} value={p.userId}>{p.displayName || p.username}</option>
                   ))}
               </select>
-              <p className="form-hint">{t('全员晒单完成后统一揭晓；猜对了会有小彩蛋 🎁')}</p>
             </div>
-          )}
-
-          <div>
-            <div className="form-label">{t('晒图形式')}</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {PRIVACY_OPTIONS.map((opt) => (
-                <label
-                  key={opt.value}
-                  className={`privacy-option${privacy === opt.value ? ' active' : ''}`}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 10,
-                    padding: '10px 12px',
-                    border: `1px solid ${privacy === opt.value ? 'var(--gift-brand)' : 'var(--gift-border)'}`,
-                    borderRadius: 'var(--gift-radius-md)',
-                    background: privacy === opt.value ? 'var(--gift-brand-light)' : 'var(--gift-card)',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <input
-                    type="radio"
-                    name="gift-privacy"
-                    value={opt.value}
-                    checked={privacy === opt.value}
-                    onChange={() => setPrivacy(opt.value)}
-                    style={{ accentColor: 'var(--gift-brand)' }}
-                  />
-                  <span style={{ fontWeight: privacy === opt.value ? 600 : 400 }}>{t(opt.label)}</span>
-                  <span style={{ marginLeft: 'auto', fontSize: 13, color: 'var(--gift-text-secondary)' }}>{t(opt.hint)}</span>
-                </label>
-              ))}
-            </div>
-          </div>
-
-          {/* 照片：仅文字模式无需上传 */}
-          {privacy !== 'text' ? (
-            <div>
-              <ImageUpload
-                value={photoUrl}
-                onChange={setPhotoUrl}
-                label={privacy === 'blur' ? t('上传照片（将模糊展示）') : t('上传照片')}
-                hint={privacy === 'blur' ? t('照片会以模糊效果展示在礼物墙，其他人点击可查看原图') : undefined}
-              />
-            </div>
-          ) : (
-            <p className="form-hint" style={{ margin: 0 }}>{t('📝 仅文字模式：无需上传照片，写好评价即可晒出')}</p>
           )}
 
           <div style={{ display: 'flex', gap: 8 }}>

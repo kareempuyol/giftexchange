@@ -19,7 +19,7 @@ DEFAULT_UPLOAD_DIR = os.environ.get("UPLOAD_DIR", "data/uploads")
 
 # 图片扩展名白名单
 ALLOWED_EXTS = {"png", "jpg", "jpeg", "gif", "webp"}
-_MAX_FILE_BYTES = 5 * 1024 * 1024  # 5MB，与现有 /api/upload 一致
+_MAX_FILE_BYTES = 30 * 1024 * 1024  # 30MB，与 /api/upload 上限一致（压缩在落盘前完成）
 
 _SAFE_KEY = re.compile(r"^[\w./-]+$")
 

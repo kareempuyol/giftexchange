@@ -742,7 +742,7 @@ def tracking_degradation_copy(detail):
 
 # ===== 图片上传（阶段二G：先传后引用，未来兼容 wx.uploadFile） =====
 
-MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+MAX_UPLOAD_BYTES = 30 * 1024 * 1024  # 30MB：手机原图也能传；落盘前服务端压缩到长边 1600
 ALLOWED_IMAGE_EXTS = {"png", "jpg", "jpeg", "gif", "webp"}
 # 业务图片字段新格式：存 URL（≤2000）；兼容旧格式：data: 开头的 base64（≤350000）
 MAX_IMAGE_REF_URL = 2000

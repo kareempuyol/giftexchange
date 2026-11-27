@@ -46,6 +46,21 @@ export function formatDeadline(iso: string | null | undefined): string {
   return d.toLocaleDateString(fmtLocale())
 }
 
+/** 礼物评分等级文案：从「夯」到「拉完了」（1 星→拉完了，5 星→夯爆了） */
+export const RATING_LEVELS: Record<number, string> = {
+  1: '拉完了',
+  2: 'NPC',
+  3: '人上人',
+  4: '顶级',
+  5: '夯',
+}
+
+/** 把 1-5 星映射成等级文案（0/空 → 空串） */
+export function ratingLabel(n: number | null | undefined): string {
+  const v = Math.max(0, Math.min(5, Number(n) || 0))
+  return v >= 1 ? RATING_LEVELS[v] : ''
+}
+
 /** 注册日期等历史日期：zh-CN 日期 */
 export function formatDate(iso: string | null | undefined): string {
   if (!iso) return '—'

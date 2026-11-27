@@ -100,7 +100,7 @@ def my_received(client, headers, code):
 def post_gift(client, headers, code, guess_user_id=None):
     rec = my_received(client, headers, code)
     assert rec, "应有收到的礼物"
-    payload = {"matchId": rec["matchId"], "rating": 5, "review": "喜欢！", "photoUrl": "", "privacy": "text"}
+    payload = {"matchId": rec["matchId"], "rating": 5, "review": "喜欢！", "photoUrl": "/uploads/anon_test.png"}
     if guess_user_id is not None:
         payload["guessUserId"] = guess_user_id
     r = client.put(f"/api/events/{code}/received-gift", json=payload, headers=headers)
@@ -182,13 +182,13 @@ def test_guess_validation(client):
     rec = my_received(client, h, code)
     r = client.put(
         f"/api/events/{code}/received-gift",
-        json={"matchId": rec["matchId"], "rating": 5, "review": "x", "photoUrl": "", "privacy": "text", "guessUserId": my_id},
+        json={"matchId": rec["matchId"], "rating": 5, "review": "x", "photoUrl": "/uploads/anon_test.png", "guessUserId": my_id},
         headers=h,
     )
     assert r.status_code == 400
     r = client.put(
         f"/api/events/{code}/received-gift",
-        json={"matchId": rec["matchId"], "rating": 5, "review": "x", "photoUrl": "", "privacy": "text", "guessUserId": 999999},
+        json={"matchId": rec["matchId"], "rating": 5, "review": "x", "photoUrl": "/uploads/anon_test.png", "guessUserId": 999999},
         headers=h,
     )
     assert r.status_code == 400

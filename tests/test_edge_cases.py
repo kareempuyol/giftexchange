@@ -131,18 +131,33 @@ class TestGiftPostBoundaries:
         draw(client, h1, code)
 
         m = matches_for_user(client, h1, code, uid1)
-        # 空评价（仅空格）→ 400
+        # v16：晒单必须传照片（只有文字 → 400）
         r = client.put(
             f"/api/events/{code}/received-gift",
-            json={"matchId": m["id"], "rating": 5, "review": "   ", "photoUrl": "/uploads/e.png", "privacy": "photo"},
+            json={"matchId": m["id"], "rating": 5, "review": "只有文字", "photoUrl": ""},
             headers=h1,
         )
         assert r.status_code == 400, r.get_json()
-        assert r.get_json()["message"] == "请填写评价内容"
-        # 带评价 → 200
+        assert r.get_json()["message"] == "请上传礼物照片"
+        # 只有照片（无文字）→ 200
         r = client.put(
             f"/api/events/{code}/received-gift",
-            json={"matchId": m["id"], "rating": 5, "review": "很喜欢", "photoUrl": "/uploads/e.png", "privacy": "photo"},
+            json={"matchId": m["id"], "rating": 5, "review": "", "photoUrl": "/uploads/e.png"},
+            headers=h1,
+        )
+        assert r.status_code == 200, r.get_json()
+        # 文字超 200 字 → 400
+        r = client.put(
+            f"/api/events/{code}/received-gift",
+            json={"matchId": m["id"], "rating": 5, "review": "字" * 201, "photoUrl": "/uploads/e.png"},
+            headers=h1,
+        )
+        assert r.status_code == 400, r.get_json()
+        assert "200" in r.get_json()["message"]
+        # 带文字 → 200
+        r = client.put(
+            f"/api/events/{code}/received-gift",
+            json={"matchId": m["id"], "rating": 5, "review": "很喜欢", "photoUrl": "/uploads/e.png"},
             headers=h1,
         )
         assert r.status_code == 200, r.get_json()
@@ -161,7 +176,7 @@ class TestGiftPostBoundaries:
         for rating in (0, 6):
             r = client.put(
                 f"/api/events/{code}/received-gift",
-                json={"matchId": m["id"], "rating": rating, "review": "ok", "privacy": "text"},
+                json={"matchId": m["id"], "rating": rating, "review": "ok", "photoUrl": "/uploads/edge.png"},
                 headers=h1,
             )
             assert r.status_code == 400, r.get_json()

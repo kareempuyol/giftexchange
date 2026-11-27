@@ -125,25 +125,28 @@ def update_received_gift(user, code):
     rating = data.get("rating")
     review = str(data.get("review") or "").strip()
     photo_url = str(data.get("photoUrl") or data.get("photo_url") or "").strip()
-    # 晒图隐私（Luna 独到项）：'photo'=公开照片 / 'text'=仅文字 / 'blur'=模糊照片（默认 photo）
-    privacy = str(data.get("privacy") or "photo").strip() or "photo"
+    # 晒图形式由图片自动推导（v16 起不再由用户选择，见下方 privacy = photo/text）
+    privacy = str(data.get("privacy") or "").strip()
 
     if not match_id:
         return fail("matchId is required")
-    try:
-        rating_value = int(rating)
-    except Exception:
-        return fail("请给出评分")
-    if rating_value < 1 or rating_value > 5:
-        return fail("评分需在 1-5 之间")
-    if not review:
-        return fail("请填写评价内容")
-    if len(review) > 500:
-        return fail("评价内容过长")
-    if privacy not in {"photo", "text", "blur"}:
-        return fail("晒图隐私设置无效")
-    if photo_url and not image_ref_valid(photo_url):
+    # v16 精简晒单：评分可选（历史数据显示用）、文字 ≤200 字、图片或文字至少一项
+    rating_value = None
+    if rating not in (None, ""):
+        try:
+            rating_value = int(rating)
+        except Exception:
+            return fail("评分无效", 400)
+        if rating_value < 1 or rating_value > 5:
+            return fail("评分需在 1-5 之间", 400)
+    if len(review) > 200:
+        return fail("文字最多 200 字", 400)
+    if not photo_url:
+        return fail("请上传礼物照片", 400)
+    if not image_ref_valid(photo_url):
         return fail("照片过大")
+    # 晒单必传照片（文字选填）；模糊/仅文字模式已下线（旧数据仍可正常展示）
+    privacy = "photo"
     # 单向匿名：晒单时可选猜「谁送的」（猜自己无意义；须是本活动参与者）
     guess_user_id = data.get("guessUserId")
     if guess_user_id not in (None, "", 0):
@@ -177,7 +180,7 @@ def update_received_gift(user, code):
                 """
                 UPDATE matches
                 SET received_at = COALESCE(received_at, CURRENT_TIMESTAMP),
-                    gift_rating = ?, gift_review = ?, gift_photo_url = ?, gift_privacy = ?,
+                    gift_rating = COALESCE(?, gift_rating), gift_review = ?, gift_photo_url = ?, gift_privacy = ?,
                     guess_user_id = COALESCE(?, guess_user_id)
                 WHERE id = ? AND event_id = ? AND receiver_id = ?
                 """,

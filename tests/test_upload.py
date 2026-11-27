@@ -150,7 +150,7 @@ class TestUploadApi:
     def test_upload_oversized_rejected(self, client, uploads_dir):
         auth = register_and_login(client, "upload_oversized")
         before = saved_files(uploads_dir)
-        big = PNG_1PX + b"\x00" * (5 * 1024 * 1024 + 1)  # > 5MB
+        big = PNG_1PX + b"\x00" * (30 * 1024 * 1024 + 1)  # > 30MB（v16 上限）
         r = upload(client, auth, "big.png", big)
         assert r.status_code == 400
         assert "文件过大" in r.get_json()["message"]
@@ -176,3 +176,26 @@ class TestUploadApi:
     def test_upload_requires_login(self, client):
         r = upload(client, {}, "avatar.png", PNG_1PX)
         assert r.status_code == 401
+
+
+def test_server_side_compression_shrinks_big_photo(client, uploads_dir):
+    """v16：服务端压缩兜底——大图落盘自动降采样到长边 1600 且转 JPEG（省存储 + 剥 EXIF）。"""
+    from PIL import Image
+
+    auth = register_and_login(client, "upload_big")
+    # 2400x1600 噪声 PNG：体积大、压缩收益明显
+    img = Image.frombytes("RGB", (2400, 1600), os.urandom(2400 * 1600 * 3))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    original = buf.getvalue()
+
+    r = upload(client, auth, "big.png", original, "image/png")
+    assert r.status_code == 201, r.get_json()
+    url = r.get_json()["data"]["url"]
+    assert url.endswith(".jpg"), f"应重编码为 jpg: {url}"
+
+    stored = os.path.join(uploads_dir, url.rsplit("/", 1)[-1])
+    assert os.path.getsize(stored) < len(original), "落盘应更小"
+    with Image.open(stored) as out:
+        assert max(out.size) <= 1600, out.size
+        assert not out.getexif(), "EXIF 应被剥离"

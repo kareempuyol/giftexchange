@@ -182,7 +182,7 @@ class TestDetailFlowState:
             match_id = r.get_json()["data"]["matchId"]
             r = client.put(
                 f"/api/events/{code}/received-gift",
-                json={"matchId": match_id, "rating": 5, "review": "超喜欢！", "privacy": "text"},
+                json={"matchId": match_id, "rating": 5, "review": "超喜欢！", "photoUrl": "/uploads/flow.png"},
                 headers=h,
             )
             assert r.status_code == 200, r.get_json()

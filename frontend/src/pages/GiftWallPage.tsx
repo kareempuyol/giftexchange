@@ -6,6 +6,7 @@ import { useToast } from '../components/Toast'
 import PosterModal, { PosterData } from '../components/PosterModal'
 import Modal from '../components/Modal'
 import { t, useLocale } from '../i18n'
+import { ratingLabel } from '../utils/format'
 import { usePageTitle } from '../utils/usePageTitle'
 
 export default function GiftWallPage() {
@@ -285,7 +286,14 @@ export default function GiftWallPage() {
                       <span className="gw-arrow">→</span>
                       {item.receiverName}
                     </div>
-                    <Stars rating={item.giftPost.rating} />
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <Stars rating={item.giftPost.rating} />
+                      {ratingLabel(item.giftPost.rating) && (
+                        <span style={{ fontSize: 12, color: 'var(--gift-brand)', fontWeight: 600 }}>
+                          {t(ratingLabel(item.giftPost.rating))}
+                        </span>
+                      )}
+                    </span>
                   </div>
 
                   {item.giftPost.review && <p className="gw-review">“{item.giftPost.review}”</p>}

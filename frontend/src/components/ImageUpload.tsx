@@ -31,8 +31,8 @@ export default function ImageUpload({ value, onChange, label = t('上传图片')
       setError(t('仅支持 png / jpg / jpeg / gif / webp 图片'))
       return
     }
-    if (file.size > 5 * 1024 * 1024) {
-      setError(t('图片不能超过 5MB'))
+    if (file.size > 30 * 1024 * 1024) {
+      setError(t('图片不能超过 30MB（上传后会自动压缩）'))
       return
     }
     setUploading(true)

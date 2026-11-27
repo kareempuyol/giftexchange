@@ -239,7 +239,7 @@ class TestConcurrentGiftPost:
             barrier.wait()
             rr = c2.put(
                 f"/api/events/{code}/received-gift",
-                json={"matchId": match_id, "rating": 5, "review": review},
+                json={"matchId": match_id, "rating": 5, "review": review, "photoUrl": "/uploads/conc.png"},
                 headers=h_recv,
             )
             results[i] = (rr.status_code, rr.get_json())
@@ -276,7 +276,7 @@ class TestConcurrentLike:
         r = c2.get(f"/api/events/{code}/received-gift", headers=h_recv)
         match_id = r.get_json()["data"]["matchId"]
         rr = c2.put(f"/api/events/{code}/received-gift",
-                    json={"matchId": match_id, "rating": 5, "review": f"晒图-{tag}"}, headers=h_recv)
+                    json={"matchId": match_id, "rating": 5, "review": f"晒图-{tag}", "photoUrl": "/uploads/conc2.png"}, headers=h_recv)
         assert rr.status_code == 200, rr.get_json()
         return code, match_id, h_recv
 
@@ -324,7 +324,7 @@ class TestConcurrentLike:
         r = c2.get(f"/api/events/{code}/received-gift", headers=h_recv)
         match_id = r.get_json()["data"]["matchId"]
         rr = c2.put(f"/api/events/{code}/received-gift",
-                    json={"matchId": match_id, "rating": 5, "review": "晒图-like2"}, headers=h_recv)
+                    json={"matchId": match_id, "rating": 5, "review": "晒图-like2", "photoUrl": "/uploads/conc3.png"}, headers=h_recv)
         assert rr.status_code == 200, rr.get_json()
 
         barrier = threading.Barrier(n)

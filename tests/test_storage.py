@@ -46,7 +46,7 @@ class TestLocalStorage:
 
     def test_rejects_oversized(self, store):
         with pytest.raises(ValueError, match="file too large"):
-            store.save(b"x" * (5 * 1024 * 1024 + 1), "png")
+            store.save(b"x" * (30 * 1024 * 1024 + 1), "png")
 
     def test_folder_organization(self, store):
         key = store.save(b"x", "png", folder="covers")

@@ -116,27 +116,37 @@ class TestGiftPrivacy:
         draw(client, h1, code)
 
         m = matches_for_user(client, h1, code, uid1)
+        # v16：晒单必须传照片——只有文字 → 400
         r = put_gift(
             client,
             h1,
             code,
             m["id"],
-            {"matchId": m["id"], "rating": 5, "review": "只有文字心意，没有照片", "privacy": "text"},
+            {"matchId": m["id"], "rating": 5, "review": "只有文字心意，没有照片"},
+        )
+        assert r.status_code == 400, r.get_json()
+        assert r.get_json()["message"] == "请上传礼物照片"
+
+        # 有照片 + 无文字 → 成功，privacy 自动为 photo
+        r = put_gift(
+            client,
+            h1,
+            code,
+            m["id"],
+            {"matchId": m["id"], "rating": 5, "review": "", "photoUrl": "/uploads/gp_onlyphoto.png"},
         )
         body = r.get_json()
         assert r.status_code == 200, body
-        assert body["code"] == 0, body
         post = body["data"]
-        assert post["privacy"] == "text"
-        assert post["receivedAt"], "仅文字晒图也必须置 received_at（不阻塞礼物墙）"
-        assert post["photoUrl"] == ""
+        assert post["privacy"] == "photo"
+        assert post["receivedAt"], "晒单必须置 received_at（礼物墙解锁）"
 
         # 再次 GET received-gift：privacy 持久化
         rg = client.get(f"/api/events/{code}/received-gift", headers=h1)
         assert rg.status_code == 200, rg.get_json()
-        assert rg.get_json()["data"]["giftPost"]["privacy"] == "text"
+        assert rg.get_json()["data"]["giftPost"]["privacy"] == "photo"
 
-        # 未晒完：礼物墙仍锁定，但 posted 已 +1（不因缺图而丢统计）
+        # 未晒完：礼物墙仍锁定，但 posted 已 +1
         wall = client.get(f"/api/events/{code}/gift-wall", headers=h1)
         assert wall.status_code == 200, wall.get_json()
         w = wall.get_json()["data"]
@@ -157,14 +167,18 @@ class TestGiftPrivacy:
         m2 = matches_for_user(client, h1, code, uid2)  # 组织者可见全部匹配
         m3 = matches_for_user(client, h1, code, uid3)
 
-        # ① 仅文字（无照片）
-        r = put_gift(client, h1, code, m1["id"], {"matchId": m1["id"], "rating": 4, "review": "文字晒图", "privacy": "text"})
+        # ① v16：晒单必须传照片 → 无照片 400
+        r = put_gift(client, h1, code, m1["id"], {"matchId": m1["id"], "rating": 4, "review": "文字晒图"})
+        assert r.status_code == 400, r.get_json()
+        # 补照片后成功
+        r = put_gift(client, h1, code, m1["id"], {"matchId": m1["id"], "rating": 4, "review": "文字晒图", "photoUrl": "/uploads/gp_p1.png"})
         assert r.status_code == 200, r.get_json()
-        # ② 模糊照片（传照片 + privacy='blur'，后端不处理图像，仅标记）
-        r = put_gift(client, h2, code, m2["id"], {"matchId": m2["id"], "rating": 5, "review": "模糊晒图", "photoUrl": "/uploads/gp_blur.png", "privacy": "blur"})
+        assert r.get_json()["data"]["privacy"] == "photo"
+        # ② 传照片（v16：privacy 参数被忽略，模糊已下线 → 一律 photo）
+        r = put_gift(client, h2, code, m2["id"], {"matchId": m2["id"], "rating": 5, "review": "照片晒图", "photoUrl": "/uploads/gp_blur.png", "privacy": "blur"})
         assert r.status_code == 200, r.get_json()
-        assert r.get_json()["data"]["privacy"] == "blur"
-        # ③ 默认公开照片（不传 privacy 字段 → photo）
+        assert r.get_json()["data"]["privacy"] == "photo"
+        # ③ 传照片 → photo
         r = put_gift(client, h3, code, m3["id"], {"matchId": m3["id"], "rating": 3, "review": "默认照片", "photoUrl": "/uploads/gp_photo.png"})
         assert r.status_code == 200, r.get_json()
         assert r.get_json()["data"]["privacy"] == "photo"
@@ -179,10 +193,10 @@ class TestGiftPrivacy:
         assert len(by_match) == 3
 
         t = by_match[m1["id"]]
-        assert t["privacy"] == "text" and t["giftPost"]["privacy"] == "text"
-        assert t["giftPost"]["photoUrl"] == ""
+        assert t["privacy"] == "photo" and t["giftPost"]["privacy"] == "photo"
+        assert t["giftPost"]["photoUrl"] == "/uploads/gp_p1.png"
         b = by_match[m2["id"]]
-        assert b["privacy"] == "blur" and b["giftPost"]["privacy"] == "blur"
+        assert b["privacy"] == "photo" and b["giftPost"]["privacy"] == "photo"
         assert b["giftPost"]["photoUrl"] == "/uploads/gp_blur.png"
         p = by_match[m3["id"]]
         assert p["privacy"] == "photo" and p["giftPost"]["privacy"] == "photo"
@@ -198,12 +212,13 @@ class TestGiftPrivacy:
         draw(client, h1, code)
 
         m = matches_for_user(client, h1, code, uid1)
-        r = put_gift(client, h1, code, m["id"], {"matchId": m["id"], "rating": 5, "review": "晒图", "privacy": "vip"})
-        assert r.status_code == 400, r.get_json()
-        assert "隐私设置无效" in r.get_json()["message"]
+        # v16：privacy 由图片自动推导，客户端传的值被忽略（不再 400）
+        r = put_gift(client, h1, code, m["id"], {"matchId": m["id"], "rating": 5, "review": "晒图", "photoUrl": "/uploads/x.png", "privacy": "vip"})
+        assert r.status_code == 200, r.get_json()
+        assert r.get_json()["data"]["privacy"] == "photo"
 
         # 非法提交后仍可正常提交（未被写入）
-        r = put_gift(client, h1, code, m["id"], {"matchId": m["id"], "rating": 5, "review": "修正后晒出", "privacy": "text"})
+        r = put_gift(client, h1, code, m["id"], {"matchId": m["id"], "rating": 5, "review": "修正后晒出", "photoUrl": "/uploads/x.png"})
         assert r.status_code == 200, r.get_json()
 
 
