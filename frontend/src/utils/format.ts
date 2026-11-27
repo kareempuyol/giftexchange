@@ -22,21 +22,28 @@ export function formatCount(n: number | null | undefined): string {
 
 /**
  * 报名截止时间：友好倒计时
- * - 今天截止 / 明天截止 / 还剩 N 天（≤30 天）
+ * - 今天 HH:MM 截止 / 明天 HH:MM 截止 / 还剩 N 天（≤30 天）
  * - 超过 30 天或已截止 → 展示日期（已截止附加文案）
+ *
+ * 按本地日历日判断今天/明天（修复：Math.ceil(剩余/24h) 会把"今天稍晚截止"
+ * 误报成"明天截止"——不到 24 小时 ≠ 明天）。
  */
 export function formatDeadline(iso: string | null | undefined): string {
   if (!iso) return ''
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return ''
   const now = new Date()
-  const diffMs = d.getTime() - now.getTime()
-  const diffDays = Math.ceil(diffMs / 86400000)
-  if (diffDays > 30) return d.toLocaleDateString(fmtLocale())
-  if (diffDays > 1) return t('还剩 {days} 天', { days: diffDays })
-  if (diffDays === 1) return t('明天截止')
-  if (diffDays === 0) return t('今天截止')
-  return t('已截止（{date}）', { date: d.toLocaleDateString(fmtLocale()) })
+  const time = d.toLocaleTimeString(fmtLocale(), { hour: '2-digit', minute: '2-digit' })
+  if (d.getTime() < now.getTime()) {
+    return t('已截止（{date}）', { date: d.toLocaleString(fmtLocale()) })
+  }
+  // 本地日历日零点差：今天 23:00 的截止 = 今天（dayDiff 0），不是"明天"
+  const dayStart = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+  const dayDiff = Math.round((dayStart(d) - dayStart(now)) / 86400000)
+  if (dayDiff === 0) return t('今天 {time} 截止', { time })
+  if (dayDiff === 1) return t('明天 {time} 截止', { time })
+  if (dayDiff <= 30) return t('还剩 {days} 天', { days: dayDiff })
+  return d.toLocaleDateString(fmtLocale())
 }
 
 /** 注册日期等历史日期：zh-CN 日期 */

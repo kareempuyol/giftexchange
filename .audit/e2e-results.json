@@ -1,26 +1,26 @@
 {
-  "runAt": "2026-11-17T18:24:11.082Z",
-  "eventCode": "a2b3645b-01c2-429c-b49c-b3b02e0522d1",
-  "eventShortCode": "RC7SAB",
+  "runAt": "2026-11-27T09:43:05.416Z",
+  "eventCode": "451a7c9a-e35f-47e1-86a9-b1283d2666f0",
+  "eventShortCode": "4HSPDQ",
   "users": {
     "alice": {
-      "username": "e2e_alice_mwl0s99i",
-      "email": "e2e_alice_mwl0s99i@test.com",
+      "username": "e2e_alice_mwyskme9",
+      "email": "e2e_alice_mwyskme9@test.com",
       "pwd": "Alice123"
     },
     "bob": {
-      "username": "e2e_bob_mwl0s99i",
-      "email": "e2e_bob_mwl0s99i@test.com",
+      "username": "e2e_bob_mwyskme9",
+      "email": "e2e_bob_mwyskme9@test.com",
       "pwd": "Bob12345"
     },
     "carol": {
-      "username": "e2e_carol_mwl0s99i",
-      "email": "e2e_carol_mwl0s99i@test.com",
+      "username": "e2e_carol_mwyskme9",
+      "email": "e2e_carol_mwyskme9@test.com",
       "pwd": "Carol123"
     }
   },
-  "totalSteps": 48,
-  "passed": 48,
+  "totalSteps": 50,
+  "passed": 50,
   "failed": 0,
   "defects": [],
   "results": [
@@ -102,6 +102,16 @@
     {
       "step": "6",
       "name": "状态变为已抽签",
+      "pass": true
+    },
+    {
+      "step": "6",
+      "name": "待公布横幅（结果未对参与者公开）",
+      "pass": true
+    },
+    {
+      "step": "6",
+      "name": "确认后向全员公布",
       "pass": true
     },
     {
