@@ -72,6 +72,8 @@ export default function DashboardPage() {
   // v13：时间安排编辑（datetime-local 值）+ 确认公布抽签结果
   const [dl, setDl] = useState({ signUp: '', draw: '', ship: '', post: '' })
   const [savingDl, setSavingDl] = useState(false)
+  // v14 人均预算编辑
+  const [budgetInput, setBudgetInput] = useState('')
   const [confirming, setConfirming] = useState(false)
 
   const load = async () => {
@@ -89,6 +91,7 @@ export default function DashboardPage() {
         ship: toLocalInput(ev.shipDeadline || ''),
         post: toLocalInput(ev.postDeadline || ''),
       })
+      setBudgetInput(String(ev.budget ?? 0))
       setRows(data.participants)
       setPendingShipments(data.pendingShipments ?? 0)
       setUnpostedGifts(data.unpostedGifts ?? 0)
@@ -115,7 +118,9 @@ export default function DashboardPage() {
         shipDeadline: fromLocalInput(dl.ship),
         postDeadline: fromLocalInput(dl.post),
       })
-      toast(t('时间安排已保存，已通知全体成员'))
+      // v14 人均预算同步保存（同值保存后端不通知）
+      await api.put(`/events/${code}/budget`, { budget: Number(budgetInput) || 0 })
+      toast(t('设置已保存，变更会通知全体成员'))
       load()
     } catch (err) {
       toast(err instanceof Error ? err.message : t('保存失败'))
@@ -193,7 +198,13 @@ export default function DashboardPage() {
       )}
 
       <div className="gift-card" style={{ marginBottom: 16 }}>
-        <h2 className="section-title" style={{ marginBottom: 12 }}>🗓️ {t('时间安排')}</h2>
+        <h2 className="section-title" style={{ marginBottom: 12 }}>⚙️ {t('活动设置')}</h2>
+        <div className="form-group">
+          <label className="form-label" htmlFor="dl-budget">{t('人均预算（元）')}</label>
+          <input id="dl-budget" className="form-input" type="number" min={0} max={100000} value={budgetInput}
+            onChange={(e) => setBudgetInput(e.target.value)} placeholder="100" />
+          <div className="form-hint">{t('每人准备礼物的参考金额；合计 = 人均 × 参与人数')}</div>
+        </div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
           <div className="form-group" style={{ marginBottom: 0 }}>
             <label className="form-label" htmlFor="dl-signup">{t('报名截止')}</label>
@@ -220,7 +231,7 @@ export default function DashboardPage() {
           {t('顺序要求：报名 ≤ 抽签 ≤ 发货 ≤ 晒单；修改保存后会通知全体成员')}
         </p>
         <button className="btn btn-primary btn-sm" style={{ width: 'auto', marginTop: 8 }} onClick={saveDeadlines} disabled={savingDl}>
-          {savingDl ? t('保存中…') : t('保存时间安排')}
+          {savingDl ? t('保存中…') : t('保存设置')}
         </button>
       </div>
 

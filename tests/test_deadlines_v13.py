@@ -384,3 +384,43 @@ def test_post_reminders_only(client):
     assert "post_overdue" in notif_types(client, joiner_headers)
     detail = client.get(f"/api/events/{code}", headers=owner_headers).get_json()["data"]
     assert detail["status"] == "drawn"  # 不自动完结
+
+
+# ========== 人均预算编辑（v14 语义：budget = 人均） ==========
+
+def test_budget_update_and_notify(client):
+    """组织者改人均预算 → 读回一致 + 全员 budget_changed 通知"""
+    owner_headers, _ = register_and_login(client, unique("bg_o"))
+    joiner_headers, _ = register_and_login(client, unique("bg_j"))
+    code = create_event(client, owner_headers)
+    join_event(client, joiner_headers, code)
+
+    r = client.put(f"/api/events/{code}/budget", json={"budget": 300}, headers=owner_headers)
+    assert r.status_code == 200, r.get_json()
+    assert r.get_json()["data"]["budget"] == 300
+
+    detail = client.get(f"/api/events/{code}", headers=owner_headers).get_json()["data"]
+    assert detail["budget"] == 300
+    for h in (owner_headers, joiner_headers):
+        assert "budget_changed" in notif_types(client, h)
+
+
+def test_budget_same_value_no_notify(client):
+    """同值保存：预算未变化，不发通知"""
+    headers, _ = register_and_login(client, unique("bg_same"))
+    code = create_event(client, headers, budget=200)
+    r = client.put(f"/api/events/{code}/budget", json={"budget": 200}, headers=headers)
+    assert r.status_code == 200
+    assert r.get_json()["message"] == "预算未变化"
+    assert notif_types(client, headers).count("budget_changed") == 0
+
+
+def test_budget_permissions_and_validation(client):
+    """非组织者 403；负数/超上限 400"""
+    owner_headers, _ = register_and_login(client, unique("bg_perm_o"))
+    other_headers, _ = register_and_login(client, unique("bg_perm_x"))
+    code = create_event(client, owner_headers)
+
+    assert client.put(f"/api/events/{code}/budget", json={"budget": 100}, headers=other_headers).status_code == 403
+    assert client.put(f"/api/events/{code}/budget", json={"budget": -1}, headers=owner_headers).status_code == 400
+    assert client.put(f"/api/events/{code}/budget", json={"budget": 100001}, headers=owner_headers).status_code == 400

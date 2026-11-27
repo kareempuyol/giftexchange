@@ -262,7 +262,7 @@ export default function CreateEventPage() {
         </div>
 
         <div className="form-group">
-          <label className="form-label" htmlFor="ev-budget">{t('预算上限（元）')}</label>
+          <label className="form-label" htmlFor="ev-budget">{t('人均预算（元）')}</label>
           <input
             id="ev-budget"
             className="form-input"
@@ -272,7 +272,7 @@ export default function CreateEventPage() {
             value={budget}
             onChange={(e) => setBudget(e.target.value)}
           />
-          <div className="form-hint">{t('给参与者一个送礼金额参考')}</div>
+          <div className="form-hint">{t('人均思维：每人准备礼物的参考金额，合计 = 人均 × 参与人数')}</div>
         </div>
 
         <div className="form-group">

@@ -290,7 +290,7 @@ def event_preview(code):
                 "shortCode": event["short_code"],
                 "title": event["name"],
                 "note": event.get("note") or "",
-                "budget": event.get("budget"),
+                "budget": event.get("budget_min") or 0,  # 修正：列名是 budget_min（原误取 budget → 落地页预算恒为空）
                 "signUpDeadline": event.get("sign_up_deadline"),
                 "status": event["status"],
                 "coverImage": event.get("cover_image") or "",
@@ -689,6 +689,52 @@ def update_deadlines(user, code):
                 )
             log_event("deadlines_updated", event_id=event["id"], changed=list(changed))
             return ok(api_event(fetch_event(db, code)), "时间安排已更新")
+    except ValueError as exc:
+        message = str(exc)
+        return fail(message, 404 if message == "活动不存在或已失效" else 400)
+
+
+@api.route("/events/<code>/budget", methods=["PUT"])
+@login_required
+def update_budget(user, code):
+    """修改人均预算（仅组织者）。语义：budget = 人均预算（v14 起，不再是总预算）。
+
+    - 校验：非负整数，上限 100000 防误填
+    - 有变化才通知全员（budget_changed），同值保存不打扰
+    """
+    try:
+        with DB() as db:
+            event = fetch_event(db, code)
+            if event["creator_id"] != user["userId"]:
+                return fail("仅创建者可修改预算", 403)
+            if event.get("archived"):
+                return fail("活动已归档，不可修改", 400)
+            data = body()
+            try:
+                budget = int(data.get("budget") or 0)
+            except (TypeError, ValueError):
+                return fail("预算设置无效", 400)
+            if budget < 0:
+                return fail("预算不能为负数", 400)
+            if budget > 100000:
+                return fail("预算过大（上限 100000）", 400)
+            old_budget = int(event.get("budget_min") or 0)
+            if budget == old_budget:
+                return ok(api_event(fetch_event(db, code)), "预算未变化")
+            db.execute(
+                "UPDATE events SET budget_min = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (budget, event["id"]),
+            )
+            targets = {p["user_id"] for p in participant_rows(db, event["id"])}
+            targets.add(event["creator_id"])
+            for uid in targets:
+                notify(
+                    db, uid, event["id"], None, "budget_changed",
+                    "人均预算更新 💰",
+                    f"「{event['name']}」人均预算调整为 ¥{budget}（原 ¥{old_budget}）",
+                )
+            log_event("budget_updated", event_id=event["id"], old=old_budget, new=budget)
+            return ok(api_event(fetch_event(db, code)), "预算已更新")
     except ValueError as exc:
         message = str(exc)
         return fail(message, 404 if message == "活动不存在或已失效" else 400)

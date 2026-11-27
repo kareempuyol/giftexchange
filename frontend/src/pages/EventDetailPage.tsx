@@ -279,12 +279,12 @@ export default function EventDetailPage() {
           <div className="event-meta-grid">
             {preview.budget ? (
               <div>
-                <span className="meta-label">{t('预算')}</span>
+                <span className="meta-label">{t('人均预算')}</span>
                 <span className="meta-value">
                   {formatMoney(preview.budget)}
                   {preview.participantCount > 0 && (
                     <span className="meta-sub">
-                      {' · '}{t('平均每人 {perPerson}', { perPerson: formatMoney(Math.round(preview.budget / preview.participantCount)) })}
+                      {' · '}{t('合计 {total}', { total: formatMoney(preview.budget * Math.max(preview.participantCount, 1)) })}
                     </span>
                   )}
                 </span>
@@ -409,12 +409,12 @@ export default function EventDetailPage() {
 
         <div className="event-meta-grid">
           <div>
-            <span className="meta-label">{t('预算')}</span>
+            <span className="meta-label">{t('人均预算')}</span>
             <span className="meta-value">
               {formatMoney(event.budget)}
               {event.budget > 0 && event.participantCount > 0 && (
                 <span className="meta-sub">
-                  {' · '}{t('平均每人 {perPerson}', { perPerson: formatMoney(Math.round(event.budget / event.participantCount)) })}
+                  {' · '}{t('合计 {total}', { total: formatMoney(event.budget * Math.max(event.participantCount, 1)) })}
                 </span>
               )}
             </span>
@@ -675,7 +675,7 @@ export default function EventDetailPage() {
             <b style={{ color: 'var(--gift-brand)' }}>{t('我要送给 {name}', { name: myMatch.receiverDisplayName })}</b>
           </p>
           <div style={{ marginTop: 12, fontSize: 14, color: 'var(--gift-text-secondary)' }}>
-            <p>{t('💰 预算参考：{budget}', { budget: budgetRef })}</p>
+            <p>{t('💰 人均预算参考：{budget}', { budget: budgetRef })}</p>
             {myMatch.preference.likes && <p>{t('❤️ 喜欢：{likes}', { likes: myMatch.preference.likes })}</p>}
             {myMatch.preference.dislikes && <p>{t('🚫 不喜欢：{dislikes}', { dislikes: myMatch.preference.dislikes })}</p>}
             {myMatch.preference.size && <p>{t('📏 尺码：{size}', { size: myMatch.preference.size })}</p>}
