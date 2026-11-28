@@ -1554,6 +1554,14 @@ function ShipmentSection({
           {shipment.trackingSummary && (
             <p style={{ marginTop: 4, color: 'var(--gift-text-primary)' }}>📦 {shipment.trackingSummary}</p>
           )}
+          <a
+            href={`https://m.kuaidi100.com/result.jsp?nu=${encodeURIComponent(shipment.trackingNumber)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{ display: 'inline-block', marginTop: 6, color: 'var(--gift-brand)', fontSize: 13 }}
+          >
+            {t('🔍 在快递100查看轨迹')}
+          </a>
           {shipment.trackingRefreshable && (
             <button
               className="btn btn-ghost btn-sm"
