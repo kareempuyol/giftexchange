@@ -79,6 +79,17 @@ class TestFreeQuery:
         assert "unknown carrier" in detail
 
 
+class TestContextCleaning:
+    def test_strips_marketing_tail(self):
+        raw = "上海市浦东新区洋泾公司 已揽收（如遇物流问题无需找商家/平台，拨打专属电话：021-60382826）"
+        cleaned = helpers._clean_tracking_context(raw)
+        assert cleaned == "上海市浦东新区洋泾公司 已揽收"
+
+    def test_keeps_normal_context(self):
+        raw = "【杭州转运中心】已收入"
+        assert helpers._clean_tracking_context(raw) == raw
+
+
 class TestDegradationCopy:
     def test_no_data_message(self):
         msg = helpers.tracking_degradation_copy("no tracking data")

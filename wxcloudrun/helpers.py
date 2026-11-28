@@ -656,10 +656,19 @@ def _uapi_http_query(carrier, tracking_number, api_key=""):
     import urllib.parse as _urlparse
 
     params = {"tracking_number": tracking_number}
-    if carrier:
-        params["carrier_code"] = carrier  # 传了更快；不传由服务端自动识别
+    # v17 修复：carrier_code 必须是编码（yunda/zhongtong…），传中文名会被接口拒或识别失败；
+    # 无法识别时干脆不传，交给服务端自动识别。
+    code = _kuaidi100_code(carrier)
+    if code:
+        params["carrier_code"] = code
     url = _UAPI_TRACKING_URL + "?" + _urlparse.urlencode(params)
-    headers = {"User-Agent": "giftexchange/1.0"}
+    # v17：该接口对非浏览器 UA 会走慢路径（实测 >10s 超时），必须带浏览器 UA
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        )
+    }
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     req = _urlreq.Request(url, headers=headers)
@@ -675,6 +684,16 @@ def _uapi_http_query(carrier, tracking_number, api_key=""):
             return {"code": f"HTTP {exc.code}", "message": body[:120]}
 
 
+def _clean_tracking_context(text):
+    """清洗快递公司的营销尾巴（如"（如遇物流问题无需找商家…拨打专属电话…）"）。"""
+    text = str(text or "").strip()
+    for marker in ("（如遇物流问题", "(如遇物流问题", "（如有疑问", "(如有疑问"):
+        idx = text.find(marker)
+        if idx > 0:
+            text = text[:idx].strip()
+    return text
+
+
 def _uapi_result_to_summary(result):
     """UApiPro 响应 -> (success, summary, detail)。tracks 按倒序返回，[0] 为最新。"""
     if result.get("code") == "NO_TRACKING_DATA":
@@ -686,7 +705,7 @@ def _uapi_result_to_summary(result):
         return False, "", str(result.get("message") or result.get("code") or "no tracking data")
     latest = tracks[0] or {}
     carrier_name = str(result.get("carrier_name") or "")
-    context = str(latest.get("context") or "")
+    context = _clean_tracking_context(latest.get("context"))
     summary = f"{carrier_name}：{context}" if carrier_name else context
     return True, summary[:120], ""
 
@@ -817,8 +836,8 @@ def _query_kuaidi100_free(carrier, tracking_number):
     data = result.get("data") or []
     if not data:
         return False, "", "no tracking data"
-    latest = data[0] or {}
-    context = str(latest.get("context") or "").strip()
+    latest = data[0] if isinstance(data[0], dict) else {}
+    context = _clean_tracking_context(latest.get("context"))
     if not context or "查无结果" in context:
         return False, "", "no tracking data"
     return True, context[:120], ""
