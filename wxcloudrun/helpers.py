@@ -512,6 +512,7 @@ def parse_datetime(value):
 # 降级文案区分「未接入」与「查询失败」：未配置给用户自助指引；失败给可重试动作（前端显示手动刷新按钮）。
 TRACKING_NOT_CONFIGURED_MSG = "暂未接入物流查询，可通过单号自行查询"
 TRACKING_QUERY_FAILED_MSG = "物流信息查询失败，请稍后刷新重试"
+TRACKING_NO_DATA_MSG = "暂无物流轨迹（快递尚未揽收，或查询通道繁忙）"
 TRACKING_LEGACY_FAILED_MSG = "物流查询暂不可用，稍后自动更新"  # 旧版失败文案（历史数据无迁移，仅用于可刷新判断）
 KDNIAO_NOT_CONFIGURED = "KDNiao not configured"  # query_kdniao_tracking 的 detail 原因（内部契约）
 _KDNIAO_API_URL = "https://api.kdniao.com/Ebusiness/EbusinessOrderHandle.aspx"
@@ -722,11 +723,105 @@ def query_tracking(db, carrier, tracking_number):
         outcome = _uapi_result_to_summary(
             _uapi_http_query(key[0], key[1], setting_value(db, "uapi_api_key").strip())
         )
-        if outcome[0]:
-            _kdniao_cache_set(key, outcome)
-        return outcome
     except Exception as exc:  # 静默降级：超时/网络/解析一律不抛到路由层
-        return False, "", str(exc)
+        outcome = (False, "", str(exc))
+    if outcome[0]:
+        _kdniao_cache_set(key, outcome)
+        return outcome
+
+    # 免 key 兜底：快递100 公开接口（UApiPro 未配 key / 额度用尽 / 网络失败时仍能给出轨迹）
+    try:
+        free = _query_kuaidi100_free(key[0], key[1])
+    except Exception:
+        free = (False, "", "kuaidi100 fallback error")
+    if free[0]:
+        _kdniao_cache_set(key, free)
+        return free
+    # 两边都失败时，优先返回"接口正常但暂无轨迹"，比笼统的失败更有信息量
+    if free[2] == "no tracking data":
+        return free
+    return outcome if outcome[2] else free
+
+
+# ===== 快递100 免 key 兜底（v17）=====
+# 背景：UApiPro 未配 key 时只有免注册访客额度（2 次/月），真实用户发货后根本查不到轨迹。
+# 快递100 的公开查询接口无需注册即可返回轨迹（限流/风控存在，故仅作兜底 + 6h 缓存）。
+_KUAIDI100_QUERY_URL = "https://www.kuaidi100.com/query"
+_KUAIDI100_UA = (
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+    "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+)
+# 承运商名称（中文/拼音）→ 快递100 com 编码
+KUAIDI100_CARRIER_CODES = {
+    "韵达": "yunda", "韵达快递": "yunda", "yunda": "yunda",
+    "中通": "zhongtong", "中通快递": "zhongtong", "zhongtong": "zhongtong",
+    "圆通": "yuantong", "圆通速递": "yuantong", "yuantong": "yuantong",
+    "申通": "shentong", "申通快递": "shentong", "shentong": "shentong",
+    "顺丰": "shunfeng", "顺丰速运": "shunfeng", "shunfeng": "shunfeng",
+    "京东": "jd", "京东物流": "jd", "jd": "jd",
+    "邮政": "youzhengguonei", "中国邮政": "youzhengguonei", "邮政快递包裹": "youzhengguonei",
+    "ems": "ems", "EMS": "ems",
+    "极兔": "jtexpress", "极兔速递": "jtexpress", "jtexpress": "jtexpress",
+    "德邦": "debangwuliu", "德邦快递": "debangwuliu", "debangwuliu": "debangwuliu",
+    "百世": "huitongkuaidi", "百世快递": "huitongkuaidi", "huitongkuaidi": "huitongkuaidi",
+    "丰网": "fengwang", "丰网速运": "fengwang",
+    "菜鸟": "cainiao", "菜鸟裹裹": "cainiao",
+    "天天": "tiantian", "天天快递": "tiantian",
+    "宅急送": "zhaijisong",
+    "优速": "youshuwuliu", "优速快递": "youshuwuliu",
+}
+
+
+def _kuaidi100_code(carrier):
+    """承运商名称 → 快递100 编码；无法识别返回空串。"""
+    name = str(carrier or "").strip()
+    if not name:
+        return ""
+    return KUAIDI100_CARRIER_CODES.get(name) or KUAIDI100_CARRIER_CODES.get(name.lower()) or ""
+
+
+def _kuaidi100_http_query(carrier_code, tracking_number):
+    """快递100 公开查询（免 key）。失败返回 {"message": ...} 便于上层降级。"""
+    import urllib.parse as _urlparse
+    import urllib.request as _urlreq
+
+    params = {
+        "type": carrier_code,
+        "postid": tracking_number,
+        "temp": f"{time.time():.6f}",
+        "phone": "",
+    }
+    url = _KUAIDI100_QUERY_URL + "?" + _urlparse.urlencode(params)
+    req = _urlreq.Request(url, headers={"User-Agent": _KUAIDI100_UA, "Referer": "https://m.kuaidi100.com/"})
+    try:
+        with _urlreq.urlopen(req, timeout=_KDNIAO_TIMEOUT_SECONDS, context=_tracking_ssl_context()) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception as exc:
+        return {"message": str(exc)[:120]}
+
+
+def _query_kuaidi100_free(carrier, tracking_number):
+    """快递100 免 key 兜底查询 → (success, summary, detail)。
+
+    detail 取值：
+    - "" 成功
+    - "no tracking data" 接口正常但暂无轨迹（未揽收/未扫描）
+    - 其他 失败原因
+    """
+    code = _kuaidi100_code(carrier)
+    if not code:
+        return False, "", f"unknown carrier: {carrier}"
+    result = _kuaidi100_http_query(code, tracking_number)
+    if str(result.get("message") or "").lower() != "ok":
+        return False, "", str(result.get("message") or result.get("returnCode") or "kuaidi100 error")
+    data = result.get("data") or []
+    if not data:
+        return False, "", "no tracking data"
+    latest = data[0] or {}
+    context = str(latest.get("context") or "").strip()
+    if not context or "查无结果" in context:
+        return False, "", "no tracking data"
+    return True, context[:120], ""
 
 
 def tracking_degradation_copy(detail):
@@ -737,6 +832,8 @@ def tracking_degradation_copy(detail):
     """
     if detail == KDNIAO_NOT_CONFIGURED:
         return TRACKING_NOT_CONFIGURED_MSG
+    if detail == "no tracking data":
+        return TRACKING_NO_DATA_MSG
     return TRACKING_QUERY_FAILED_MSG
 
 
